@@ -55,6 +55,20 @@ _F13_TABLES = {
     "bronze.f13_summarypage": "SUMMARYPAGE.tsv",
 }
 
+# Date column used by the optional --years cutoff. Tables without a date
+# column (labels, tag metadata, 13F holdings) are not filtered here.
+_DATE_COLUMNS = {
+    "bronze.fsds_sub": "filed",
+    "bronze.fsds_num": "ddate",
+    "bronze.fsnds_sub": "filed",
+    "bronze.fsnds_num": "ddate",
+    "bronze.fsnds_txt": "ddate",
+    "bronze.insider_submission": "filing_date",
+    "bronze.insider_nonderiv_trans": "trans_date",
+    "bronze.insider_deriv_trans": "trans_date",
+    "bronze.f13_submission": "filing_date",
+}
+
 # FSDS/FSNDS headers already match the schema names (lowercase). Insider and
 # 13F headers are uppercase and use SEC element names, so map explicitly.
 _INSIDER_MAPS = {
@@ -303,7 +317,9 @@ def _iter_tsv(
     table: str,
     manifest_id: str,
     source_map: Optional[Dict[str, str]] = None,
+    min_date: Optional[date] = None,
 ) -> Iterator[Row]:
+    date_col = _DATE_COLUMNS.get(table)
     with zipfile.ZipFile(path) as zf:
         with zf.open(member) as raw:
             text = io.TextIOWrapper(raw, encoding="utf-8", newline="")
@@ -314,13 +330,25 @@ def _iter_tsv(
                 (name or "").strip().lstrip("﻿") for name in reader.fieldnames
             ]
             for values in reader:
-                yield _row(table, values, manifest_id, source_map)
+                row = _row(table, values, manifest_id, source_map)
+                if min_date is not None and date_col:
+                    row_date = row.get(date_col)
+                    if row_date is not None and row_date < min_date:
+                        continue
+                yield row
 
 
-def iter_zip_table(path: Path, table: str, member: str, manifest_id: str) -> Iterator[Row]:
+def iter_zip_table(
+    path: Path,
+    table: str,
+    member: str,
+    manifest_id: str,
+    *,
+    min_date: Optional[date] = None,
+) -> Iterator[Row]:
     """Stream one TSV table from a SEC ZIP (with header maps when needed)."""
     source_map = _INSIDER_MAPS.get(table) or _F13_MAPS.get(table)
-    return _iter_tsv(path, member, table, manifest_id, source_map)
+    return _iter_tsv(path, member, table, manifest_id, source_map, min_date)
 
 
 def _iter_grouped(
@@ -328,27 +356,29 @@ def _iter_grouped(
     manifest_id: str,
     mapping: Dict[str, str],
     column_maps: Optional[Dict[str, Dict[str, str]]] = None,
+    min_date: Optional[date] = None,
 ) -> Iterator[Tuple[str, Row]]:
     maps = column_maps or {}
     for table, member in mapping.items():
-        for row in _iter_tsv(path, member, table, manifest_id, maps.get(table)):
+        for row in _iter_tsv(path, member, table, manifest_id,
+                             maps.get(table), min_date):
             yield table, row
 
 
-def iter_fsds(path: Path, manifest_id: str) -> Iterator[Tuple[str, Row]]:
-    return _iter_grouped(path, manifest_id, _FSDS_TABLES)
+def iter_fsds(path: Path, manifest_id: str, *, min_date: Optional[date] = None):
+    return _iter_grouped(path, manifest_id, _FSDS_TABLES, min_date=min_date)
 
 
-def iter_fsnds(path: Path, manifest_id: str) -> Iterator[Tuple[str, Row]]:
-    return _iter_grouped(path, manifest_id, _FSNDS_TABLES)
+def iter_fsnds(path: Path, manifest_id: str, *, min_date: Optional[date] = None):
+    return _iter_grouped(path, manifest_id, _FSNDS_TABLES, min_date=min_date)
 
 
-def iter_insider(path: Path, manifest_id: str) -> Iterator[Tuple[str, Row]]:
-    return _iter_grouped(path, manifest_id, _INSIDER_TABLES, _INSIDER_MAPS)
+def iter_insider(path: Path, manifest_id: str, *, min_date: Optional[date] = None):
+    return _iter_grouped(path, manifest_id, _INSIDER_TABLES, _INSIDER_MAPS, min_date)
 
 
-def iter_f13(path: Path, manifest_id: str) -> Iterator[Tuple[str, Row]]:
-    return _iter_grouped(path, manifest_id, _F13_TABLES, _F13_MAPS)
+def iter_f13(path: Path, manifest_id: str, *, min_date: Optional[date] = None):
+    return _iter_grouped(path, manifest_id, _F13_TABLES, _F13_MAPS, min_date)
 
 
 def _cik_from_name(name: str) -> Optional[int]:
@@ -356,8 +386,16 @@ def _cik_from_name(name: str) -> Optional[int]:
     return int(digits) if digits else None
 
 
-def iter_companyfacts(path: Path, manifest_id: str) -> Iterator[Row]:
-    """Stream companyfacts JSON members into bronze.cf_fact rows."""
+def iter_companyfacts(
+    path: Path,
+    manifest_id: str,
+    *,
+    min_end_date: Optional[date] = None,
+) -> Iterator[Row]:
+    """Stream companyfacts JSON members into bronze.cf_fact rows.
+
+    ``min_end_date`` applies the 6-year (or configurable) cutoff.
+    """
     table = "bronze.cf_fact"
     with zipfile.ZipFile(path) as zf:
         for info in zf.infolist():
@@ -392,6 +430,8 @@ def iter_companyfacts(path: Path, manifest_id: str) -> Iterator[Row]:
                             value = _float(entry.get("val"))
                             if end is None or value is None:
                                 continue
+                            if min_end_date is not None and end < min_end_date:
+                                continue
                             yield _row(table, {
                                 "cik": cik,
                                 "taxonomy": taxonomy,
@@ -411,8 +451,17 @@ def iter_companyfacts(path: Path, manifest_id: str) -> Iterator[Row]:
                             }, manifest_id)
 
 
-def iter_submissions(path: Path, manifest_id: str) -> Iterator[Tuple[str, Row]]:
-    """Stream submissions JSON members into submissions + filing rows."""
+def iter_submissions(
+    path: Path,
+    manifest_id: str,
+    *,
+    min_filing_date: Optional[date] = None,
+) -> Iterator[Tuple[str, Row]]:
+    """Stream submissions JSON members into submissions + filing rows.
+
+    ``min_filing_date`` trims the filings.recent parallel arrays to the
+    requested window (6 years by default in the pipeline).
+    """
     with zipfile.ZipFile(path) as zf:
         for info in zf.infolist():
             if not info.filename.lower().endswith(".json"):
@@ -425,6 +474,22 @@ def iter_submissions(path: Path, manifest_id: str) -> Iterator[Tuple[str, Row]]:
             if cik is None:
                 continue
             filings = data.get("filings") or {}
+            recent = (filings.get("recent") or {}) if isinstance(filings, dict) else {}
+            keep = list(range(len(recent.get("accessionNumber") or [])))
+            dates = recent.get("filingDate") or []
+            if min_filing_date is not None and dates:
+                keep = [
+                    i for i, d in enumerate(dates)
+                    if _date(d) is None or _date(d) >= min_filing_date
+                ]
+            recent = {
+                key: ([values[i] for i in keep if i < len(values)]
+                      if isinstance(values, list) else values)
+                for key, values in recent.items()
+            }
+            if isinstance(filings, dict):
+                filings = {**filings, "recent": recent}
+
             yield "bronze.submissions", _row("bronze.submissions", {
                 "cik": cik,
                 "name": data.get("name") or data.get("entityName"),
@@ -435,7 +500,6 @@ def iter_submissions(path: Path, manifest_id: str) -> Iterator[Tuple[str, Row]]:
                 "filings_json": json.dumps(filings, separators=(",", ":")),
             }, manifest_id)
 
-            recent = (filings.get("recent") or {}) if isinstance(filings, dict) else {}
             accessions = recent.get("accessionNumber") or []
             for i, accession in enumerate(accessions):
                 def at(key: str):

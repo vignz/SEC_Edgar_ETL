@@ -61,9 +61,15 @@ def classify_period(
     return "other", duration
 
 
-def facts_from_companyfacts(rows: Iterable[Dict[str, Any]]) -> Iterator[FactInput]:
+def facts_from_companyfacts(
+    rows: Iterable[Dict[str, Any]],
+    *,
+    min_end_date: Optional[date] = None,
+) -> Iterator[FactInput]:
     for r in rows:
         if r.get("cik") is None or r.get("end_date") is None or r.get("val") is None:
+            continue
+        if min_end_date is not None and r["end_date"] < min_end_date:
             continue
         yield FactInput(
             cik=int(r["cik"]),
@@ -97,6 +103,7 @@ def facts_from_fsds(
     sub_rows: Iterable[Dict[str, Any]],
     *,
     include_dimensional: bool = False,
+    min_end_date: Optional[date] = None,
 ) -> Iterator[FactInput]:
     """Join FSDS ``num`` to ``sub`` and map qtrs to a period window.
 
@@ -117,6 +124,8 @@ def facts_from_fsds(
             continue
         qtrs = int(r.get("qtrs") or 0)
         end = r["ddate"]
+        if min_end_date is not None and end < min_end_date:
+            continue
         start = None if qtrs == 0 else end - timedelta(days=qtrs * 91)
         yield FactInput(
             cik=int(sub["cik"]),

@@ -11,6 +11,7 @@ import os
 from contextlib import contextmanager
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -34,6 +35,90 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _naive_utc(value: datetime) -> datetime:
+    if value.tzinfo is not None:
+        value = value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value
+
+
+def _parse_ts(value: Any) -> Optional[datetime]:
+    """Accept ISO strings, HTTP dates, or datetime values."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return _naive_utc(value)
+    s = str(value).strip()
+    if not s:
+        return None
+    try:
+        return _naive_utc(datetime.fromisoformat(s.replace("Z", "+00:00")))
+    except ValueError:
+        pass
+    try:
+        return _naive_utc(parsedate_to_datetime(s))
+    except (TypeError, ValueError):
+        return None
+
+
+def _run_log_schema():
+    from pyspark.sql.types import LongType, StringType, StructField, StructType, TimestampType
+    return StructType([
+        StructField("run_id", StringType(), True),
+        StructField("job", StringType(), True),
+        StructField("task", StringType(), True),
+        StructField("started", TimestampType(), True),
+        StructField("ended", TimestampType(), True),
+        StructField("rows_in", LongType(), True),
+        StructField("rows_out", LongType(), True),
+        StructField("status", StringType(), True),
+        StructField("manifest_id", StringType(), True),
+        StructField("error", StringType(), True),
+    ])
+
+
+def _manifest_schema():
+    from pyspark.sql.types import LongType, StringType, StructField, StructType, TimestampType
+    return StructType([
+        StructField("manifest_id", StringType(), True),
+        StructField("file_name", StringType(), True),
+        StructField("source", StringType(), True),
+        StructField("url", StringType(), True),
+        StructField("last_modified", TimestampType(), True),
+        StructField("content_length", LongType(), True),
+        StructField("etag", StringType(), True),
+        StructField("sha256", StringType(), True),
+        StructField("downloaded_at", TimestampType(), True),
+        StructField("status", StringType(), True),
+        StructField("parse_status", StringType(), True),
+    ])
+
+
+def _create_df(spark, rows, schema_fn):
+    """Use an explicit schema when pyspark is available; tests can omit it."""
+    try:
+        return spark.createDataFrame(rows, schema=schema_fn())
+    except ImportError:
+        return spark.createDataFrame(rows)
+
+
+def _manifest_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(row)
+    out["manifest_id"] = None if row.get("manifest_id") is None else str(row["manifest_id"])
+    out["file_name"] = None if row.get("file_name") is None else str(row["file_name"])
+    out["source"] = None if row.get("source") is None else str(row["source"])
+    out["url"] = None if row.get("url") is None else str(row["url"])
+    out["last_modified"] = _parse_ts(row.get("last_modified"))
+    out["content_length"] = (int(row["content_length"])
+                             if row.get("content_length") is not None else None)
+    out["etag"] = None if row.get("etag") is None else str(row["etag"])
+    out["sha256"] = None if row.get("sha256") is None else str(row["sha256"])
+    out["downloaded_at"] = _parse_ts(row.get("downloaded_at"))
+    out["status"] = None if row.get("status") is None else str(row["status"])
+    out["parse_status"] = (None if row.get("parse_status") is None
+                           else str(row["parse_status"]))
+    return out
+
+
 def ensure_ops_tables(spark) -> None:
     spark.sql(f"CREATE SCHEMA IF NOT EXISTS {OPS_SCHEMA}")
     spark.sql(
@@ -55,7 +140,12 @@ def ensure_ops_tables(spark) -> None:
 
 def _append(spark, table: str, row: Dict[str, Any], json_path: Optional[Path]) -> None:
     if spark is not None:
-        spark.createDataFrame([row]).write.mode("append").saveAsTable(table)
+        row = dict(row)
+        row["started"] = _parse_ts(row.get("started"))
+        row["ended"] = _parse_ts(row.get("ended"))
+        row["rows_in"] = int(row.get("rows_in") or 0)
+        row["rows_out"] = int(row.get("rows_out") or 0)
+        _create_df(spark, [row], _run_log_schema).write.mode("append").saveAsTable(table)
         return
     path = json_path or Path(os.getenv("OPS_JSON_PATH", "data/ops.json"))
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -117,7 +207,9 @@ def write_manifest(entries: Iterable[Dict[str, Any]], *, spark=None,
     rows = list(entries)
     if spark is not None:
         if rows:
-            spark.createDataFrame(rows).write.mode("append").saveAsTable(MANIFEST_TABLE)
+            normalized = [_manifest_row(r) for r in rows]
+            _create_df(spark, normalized, _manifest_schema).write.mode(
+                "append").saveAsTable(MANIFEST_TABLE)
         return len(rows)
     path = json_path or Path(os.getenv("OPS_MANIFEST_PATH", "data/manifest.json"))
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -15,6 +15,7 @@ import argparse
 import os
 import re
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
@@ -52,6 +53,12 @@ def _manifest_path(args) -> Path:
     return Path(args.manifest)
 
 
+def _cutoff(args) -> date:
+    """Six-year default window; include leap-day slack."""
+    years = max(1, int(getattr(args, "years", 6) or 6))
+    return date.today() - timedelta(days=365 * years + 2)
+
+
 def _ingest(args, spark, result) -> int:
     if args.dry_run:
         print("dry-run ingest: would resolve/download SEC sources")
@@ -76,18 +83,28 @@ def _bronze(args, spark, result) -> int:
         return 0
     raw = Path(args.raw_dir)
     manifest_id = args.manifest_id or "manual"
+    cutoff = _cutoff(args)
     total = 0
     cf = raw / "companyfacts.zip"
     sub = raw / "submissions.zip"
     if cf.exists() and args.source in ("all", "companyfacts"):
-        total += len(_write(spark, f"{SETTINGS.bronze}.cf_fact",
-                            bronze.iter_companyfacts(cf, manifest_id)))
+        total += bronze.write_bronze(
+            spark, f"{SETTINGS.bronze}.cf_fact",
+            bronze.iter_companyfacts(cf, manifest_id, min_end_date=cutoff),
+        )
     if sub.exists() and args.source in ("all", "submissions"):
-        sub_rows, filing_rows = [], []
-        for table, row in bronze.iter_submissions(sub, manifest_id):
-            (sub_rows if table.endswith("submissions") else filing_rows).append(row)
-        total += _write(spark, f"{SETTINGS.bronze}.submissions", sub_rows)
-        total += _write(spark, f"{SETTINGS.bronze}.filing", filing_rows)
+        total += bronze.write_bronze(
+            spark, f"{SETTINGS.bronze}.submissions",
+            (r for t, r in bronze.iter_submissions(
+                sub, manifest_id, min_filing_date=cutoff)
+             if t == "bronze.submissions"),
+        )
+        total += bronze.write_bronze(
+            spark, f"{SETTINGS.bronze}.filing",
+            (r for t, r in bronze.iter_submissions(
+                sub, manifest_id, min_filing_date=cutoff)
+             if t == "bronze.filing"),
+        )
     for path in sorted(raw.glob("*.zip")):
         name = path.name.lower()
         if name.endswith("_form13f.zip"):
@@ -103,8 +120,11 @@ def _bronze(args, spark, result) -> int:
         if args.source not in ("all", source):
             continue
         for table, member in mapping.items():
-            rows = bronze.iter_zip_table(path, table, member, manifest_id)
-            total += _write(spark, table, rows)
+            total += bronze.write_bronze(
+                spark, table,
+                bronze.iter_zip_table(path, table, member, manifest_id,
+                                      min_date=cutoff),
+            )
     return total
 
 
@@ -113,6 +133,7 @@ def _silver_facts(args, spark, result) -> int:
         print("dry-run silver_facts: would build fact_history/current/period_index")
         return 0
     from pyspark.sql.functions import col
+    cutoff = _cutoff(args)
     cf = spark.table(f"{SETTINGS.bronze}.cf_fact")
     sub = spark.table(f"{SETTINGS.bronze}.fsds_sub")
     num = spark.table(f"{SETTINGS.bronze}.fsds_num")
@@ -125,8 +146,10 @@ def _silver_facts(args, spark, result) -> int:
         num_rows = []
         if ids:
             num_rows = [r.asDict() for r in num.filter(col("adsh").isin(ids)).collect()]
-        facts = list(silver_facts.facts_from_companyfacts(cf_rows))
-        facts.extend(silver_facts.facts_from_fsds(num_rows, adshs))
+        facts = list(silver_facts.facts_from_companyfacts(
+            cf_rows, min_end_date=cutoff))
+        facts.extend(silver_facts.facts_from_fsds(
+            num_rows, adshs, min_end_date=cutoff))
         hist = silver_facts.build_fact_history(facts)
         cur = silver_facts.build_fact_current(hist)
         idx = silver_facts.build_period_index(hist)
@@ -141,13 +164,16 @@ def _canonical(args, spark, result) -> int:
         print("dry-run canonical: would resolve TAG_CHAINS and run DERIVERS")
         return 0
     from pyspark.sql.functions import col
+    cutoff = _cutoff(args)
     facts = spark.table(f"{SETTINGS.silver}.fact_current")
     index = spark.table(f"{SETTINGS.silver}.period_index")
     ciks = [r[0] for r in facts.select("cik").distinct().limit(args.limit or 100000).collect()]
     total = 0
     for cik in ciks:
-        fact_rows = [r.asDict() for r in facts.filter(col("cik") == cik).collect()]
-        index_rows = [r.asDict() for r in index.filter(col("cik") == cik).collect()]
+        fact_rows = [r.asDict() for r in facts.filter(col("cik") == cik).collect()
+                     if r["end_date"] is not None and r["end_date"] >= cutoff]
+        index_rows = [r.asDict() for r in index.filter(col("cik") == cik).collect()
+                      if r["period_end"] is not None and r["period_end"] >= cutoff]
         rows = canonical.canonicalize_cik(cik, fact_rows, index_rows)
         total += _write(spark, f"{SETTINGS.silver}.canonical_metric", rows)
     return total
@@ -158,12 +184,15 @@ def _notes(args, spark, result) -> int:
         print("dry-run notes: would parse FSNDS report frames")
         return 0
     from pyspark.sql.functions import col
+    cutoff = _cutoff(args)
     subs = spark.table(f"{SETTINGS.bronze}.fsnds_sub")
     adshs = [r[0] for r in subs.select("adsh").distinct().limit(args.limit or 1000).collect()]
     total = 0
     for adsh in adshs:
         sub = [r.asDict() for r in subs.filter(col("adsh") == adsh).collect()]
         if not sub:
+            continue
+        if sub[0].get("period") is not None and sub[0]["period"] < cutoff:
             continue
         def take(table, member):
             return [r.asDict() for r in spark.table(f"{SETTINGS.bronze}.{table}")
@@ -208,11 +237,13 @@ def _gold(args, spark, result) -> int:
         print("dry-run gold: would build metrics_annual/latest_quarter")
         return 0
     from pyspark.sql.functions import col
+    cutoff = _cutoff(args)
     canonical_rows = spark.table(f"{SETTINGS.silver}.canonical_metric")
     ciks = [r[0] for r in canonical_rows.select("cik").distinct().limit(args.limit or 100000).collect()]
     total = 0
     for cik in ciks:
-        rows = [r.asDict() for r in canonical_rows.filter(col("cik") == cik).collect()]
+        rows = [r.asDict() for r in canonical_rows.filter(col("cik") == cik).collect()
+                if r["period_end"] is not None and r["period_end"] >= cutoff]
         ticker = str(cik)  # dim_company join is a P8 refinement
         total += _write(spark, f"{SETTINGS.gold}.metrics_annual",
                         gold.metrics_annual_rows(cik, ticker, rows))
@@ -248,6 +279,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stage", choices=STAGES + ("all",), default="all")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--years", type=int, default=6,
+                        help="Financial data window in years (default 6: 5 output + 1 prior)")
     parser.add_argument("--raw-dir", default="data/raw")
     parser.add_argument("--dest", default="data/raw")
     parser.add_argument("--manifest", default="data/manifest.json")

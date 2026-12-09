@@ -65,6 +65,10 @@ def test_facts_from_companyfacts():
     assert facts[0].source == "companyfacts"
     assert facts[0].manifest_id == "m1"
 
+    assert list(facts_from_companyfacts(rows, min_end_date=date(2026, 1, 1))) == []
+    assert len(list(facts_from_companyfacts(
+        rows, min_end_date=date(2024, 1, 1)))) == 1
+
 
 def test_facts_from_fsds_joins_sub_and_filters_segments():
     subs = [{
@@ -95,6 +99,11 @@ def test_facts_from_fsds_joins_sub_and_filters_segments():
     assert facts[1].taxonomy == "custom"
     assert facts[0].start_date == date(2025, 1, 1)  # qtrs*91 approximation
     assert facts[0].form == "10-K"
+
+    # 6-year filter: exclude anything older than the cutoff.
+    filtered = list(facts_from_fsds(
+        nums, subs, min_end_date=date(2026, 1, 1)))
+    assert filtered == []
 
 
 def test_fact_history_superseded_by():

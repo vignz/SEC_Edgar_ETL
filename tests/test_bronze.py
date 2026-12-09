@@ -1,5 +1,6 @@
 import json
 import zipfile
+from datetime import date
 from pathlib import Path
 
 from fundamentals_etl import bronze
@@ -60,6 +61,46 @@ def test_companyfacts_parser_includes_custom_tag(tmp_path):
     assert custom["val"] == 260000000.0
     assert custom["filed"].isoformat() == "2026-08-05"
     assert custom["manifest_id"] == "m1"
+
+
+def test_companyfacts_min_end_date_filter(tmp_path):
+    old = {"start": "2018-01-01", "end": "2018-12-31", "val": 1.0,
+           "accn": "old", "fy": 2018, "fp": "FY", "form": "10-K",
+           "filed": "2019-02-01"}
+    new = {"start": "2025-01-01", "end": "2025-12-31", "val": 2.0,
+           "accn": "new", "fy": 2025, "fp": "FY", "form": "10-K",
+           "filed": "2026-02-01"}
+    payload = {"cik": 1, "entityName": "X",
+               "facts": {"us-gaap": {"Revenues": {"units": {"USD": [old, new]}}}}}
+    path = _zip(tmp_path / "cf.zip", {"CIK0000000001.json": json.dumps(payload)})
+
+    rows = list(bronze.iter_companyfacts(
+        path, "m1", min_end_date=date(2024, 1, 1)
+    ))
+    assert len(rows) == 1
+    assert rows[0]["val"] == 2.0
+
+
+def test_submissions_min_filing_date_filter(tmp_path):
+    payload = {
+        "cik": 1, "name": "X",
+        "filings": {"recent": {
+            "accessionNumber": ["old", "new"],
+            "filingDate": ["2019-02-01", "2026-02-01"],
+            "reportDate": ["2018-12-31", "2025-12-31"],
+            "form": ["10-K", "10-K"],
+            "primaryDocument": ["old.htm", "new.htm"],
+            "isXBRL": [1, 1],
+        }},
+    }
+    path = _zip(tmp_path / "sub.zip", {"CIK0000000001.json": json.dumps(payload)})
+    rows = [
+        r for t, r in bronze.iter_submissions(
+            path, "m1", min_filing_date=date(2024, 1, 1)
+        ) if t == "bronze.filing"
+    ]
+    assert len(rows) == 1
+    assert rows[0]["accession"] == "new"
 
 
 def test_submissions_parser_flattens_filings(tmp_path):
