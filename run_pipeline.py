@@ -8,7 +8,12 @@ without relying on PYTHONPATH.
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+# Databricks runs spark_python_task files through exec(), where __file__ is
+# not defined. The executing frame's code filename is the workspace path.
+_this = globals().get("__file__") or sys._getframe().f_code.co_filename
+if not _this or _this.startswith("<"):
+    _this = sys.argv[0]
+ROOT = Path(_this).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
