@@ -6,6 +6,7 @@ Batch ETL for Steps 4–6 of the agent: SEC bulk data → Databricks gold → Mo
 - Frozen reference: `tools/Stmt_Analysis/` (commit in `REFERENCE_VERSION`)
 - New code: `fundamentals_etl/`
 - Tests: `tests/`
+- Databricks smoke test: `notebooks/NB_Test_DataBricks.py`
 
 ## Quick start
 
