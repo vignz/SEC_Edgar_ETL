@@ -1,13 +1,12 @@
-# Databricks Asset Bundle for the fundamentals ETL.
-# Build/deploy:
-#   databricks bundle validate
-#   databricks bundle deploy -t dev
-# Run one stage manually:
-#   databricks bundle run fundamentals_etl -t dev --params stage=ingest
+# Databricks Asset Bundle: three task groups.
 #
-# The job uses the repo files synced by the bundle. If your workspace does not
-# put the bundle root on PYTHONPATH, install the project wheel as a task
-# library and switch the tasks to python_wheel_task.
+#   1. raw_bronze_etl     SEC files -> bronze
+#   2. silver_etl         bronze -> silver facts / canonical / notes / insider
+#   3. gold_serving_etl   silver -> partial gold -> MotherDuck publish
+#
+# The jobs are deliberately separate so you can chain them with a Databricks
+# pipeline / Run Job tasks. They do not yet close the missing implementation
+# gaps (builder_inputs, build_docs, full 13F, incremental change detection).
 
 bundle:
   name: sec-edgar-etl
@@ -25,35 +24,130 @@ environments:
 
 resources:
   jobs:
-    fundamentals_etl:
-      name: sec-edgar-etl-${bundle.target}
-      schedule:
-        quartz_cron_expression: "0 30 7 * * ?"
-        timezone_id: UTC
-        pause_status: PAUSED
+    # ── 1. Raw + bronze ────────────────────────────────────────────────
+    raw_bronze_etl:
+      name: sec-raw-bronze-${bundle.target}
+      max_concurrent_runs: 1
+      timeout_seconds: 21600
       tasks:
         - task_key: ingest
           environment_key: default
           spark_python_task:
             python_file: fundamentals_etl/jobs/databricks_pipeline.py
-            parameters: ["--stage", "ingest", "--dest", "${var.raw_dir}",
-                         "--manifest", "${var.raw_dir}/manifest.json"]
+            parameters:
+              - "--stage"
+              - "ingest"
+              - "--dest"
+              - "${var.raw_dir}"
+              - "--manifest"
+              - "${var.raw_dir}/manifest.json"
           environment_variables:
             SEC_CATALOG: "${var.catalog}"
             PYTHONPATH: "${workspace.file_path}"
 
-        - task_key: bronze
+        - task_key: bronze_companyfacts
           depends_on: [{task_key: ingest}]
           environment_key: default
           spark_python_task:
             python_file: fundamentals_etl/jobs/databricks_pipeline.py
-            parameters: ["--stage", "bronze", "--raw-dir", "${var.raw_dir}"]
+            parameters:
+              - "--stage"
+              - "bronze"
+              - "--source"
+              - "companyfacts"
+              - "--raw-dir"
+              - "${var.raw_dir}"
           environment_variables:
             SEC_CATALOG: "${var.catalog}"
             PYTHONPATH: "${workspace.file_path}"
 
+        - task_key: bronze_submissions
+          depends_on: [{task_key: ingest}]
+          environment_key: default
+          spark_python_task:
+            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            parameters:
+              - "--stage"
+              - "bronze"
+              - "--source"
+              - "submissions"
+              - "--raw-dir"
+              - "${var.raw_dir}"
+          environment_variables:
+            SEC_CATALOG: "${var.catalog}"
+            PYTHONPATH: "${workspace.file_path}"
+
+        - task_key: bronze_fsds
+          depends_on: [{task_key: ingest}]
+          environment_key: default
+          spark_python_task:
+            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            parameters:
+              - "--stage"
+              - "bronze"
+              - "--source"
+              - "fsds"
+              - "--raw-dir"
+              - "${var.raw_dir}"
+          environment_variables:
+            SEC_CATALOG: "${var.catalog}"
+            PYTHONPATH: "${workspace.file_path}"
+
+        - task_key: bronze_fsnds
+          depends_on: [{task_key: ingest}]
+          environment_key: default
+          spark_python_task:
+            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            parameters:
+              - "--stage"
+              - "bronze"
+              - "--source"
+              - "fsnds"
+              - "--raw-dir"
+              - "${var.raw_dir}"
+          environment_variables:
+            SEC_CATALOG: "${var.catalog}"
+            PYTHONPATH: "${workspace.file_path}"
+
+        - task_key: bronze_insider
+          depends_on: [{task_key: ingest}]
+          environment_key: default
+          spark_python_task:
+            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            parameters:
+              - "--stage"
+              - "bronze"
+              - "--source"
+              - "insider"
+              - "--raw-dir"
+              - "${var.raw_dir}"
+          environment_variables:
+            SEC_CATALOG: "${var.catalog}"
+            PYTHONPATH: "${workspace.file_path}"
+
+        - task_key: bronze_f13
+          depends_on: [{task_key: ingest}]
+          environment_key: default
+          spark_python_task:
+            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            parameters:
+              - "--stage"
+              - "bronze"
+              - "--source"
+              - "f13"
+              - "--raw-dir"
+              - "${var.raw_dir}"
+          environment_variables:
+            SEC_CATALOG: "${var.catalog}"
+            PYTHONPATH: "${workspace.file_path}"
+
+    # ── 2. Silver ──────────────────────────────────────────────────────
+    silver_etl:
+      name: sec-silver-${bundle.target}
+      max_concurrent_runs: 1
+      timeout_seconds: 28800
+      tasks:
         - task_key: silver_facts
-          depends_on: [{task_key: bronze}]
           environment_key: default
           spark_python_task:
             python_file: fundamentals_etl/jobs/databricks_pipeline.py
@@ -73,7 +167,7 @@ resources:
             PYTHONPATH: "${workspace.file_path}"
 
         - task_key: notes
-          depends_on: [{task_key: canonical}]
+          depends_on: [{task_key: silver_facts}]
           environment_key: default
           spark_python_task:
             python_file: fundamentals_etl/jobs/databricks_pipeline.py
@@ -82,8 +176,8 @@ resources:
             SEC_CATALOG: "${var.catalog}"
             PYTHONPATH: "${workspace.file_path}"
 
-        - task_key: governance
-          depends_on: [{task_key: canonical}]
+        - task_key: insider
+          depends_on: [{task_key: silver_facts}]
           environment_key: default
           spark_python_task:
             python_file: fundamentals_etl/jobs/databricks_pipeline.py
@@ -92,8 +186,18 @@ resources:
             SEC_CATALOG: "${var.catalog}"
             PYTHONPATH: "${workspace.file_path}"
 
-        - task_key: gold
-          depends_on: [{task_key: notes}, {task_key: governance}]
+        # 13F silver is NOT wired: the current governance stage handles
+        # insider only. Add a full-scale Spark task after holding_rows is
+        # replaced with a partitioned implementation.
+        # - task_key: f13_holdings ...
+
+    # ── 3. Gold + MotherDuck ───────────────────────────────────────────
+    gold_serving_etl:
+      name: sec-gold-serving-${bundle.target}
+      max_concurrent_runs: 1
+      timeout_seconds: 14400
+      tasks:
+        - task_key: gold_metrics
           environment_key: default
           spark_python_task:
             python_file: fundamentals_etl/jobs/databricks_pipeline.py
@@ -102,10 +206,21 @@ resources:
             SEC_CATALOG: "${var.catalog}"
             PYTHONPATH: "${workspace.file_path}"
 
-# Separate schedules should be added for:
-#   - quarterly insider bulk + Form 4 gap fill
-#   - quarterly 13F bulk + EFTS gap fill
-#   - monthly OpenFIGI CUSIP refresh
-#   - weekly parity diff
-# Build/publish tasks are omitted until gold.builder_inputs is populated by
-# the P9 orchestration adapter; add them as two more dependent tasks then.
+        # MISSING: builder_inputs, peers, checks, alerts, summaries.
+        # MISSING: build_docs writes gold.fundamentals_doc.
+        # These tasks must be added after P8/P9 wiring:
+        # - task_key: builder_inputs ...
+        # - task_key: build_docs ...
+        #   parameters: ["--stage", "build"]
+
+        - task_key: publish
+          depends_on: [{task_key: gold_metrics}]
+          environment_key: default
+          spark_python_task:
+            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            parameters: ["--stage", "publish", "--database", "sec_serving"]
+          environment_variables:
+            SEC_CATALOG: "${var.catalog}"
+            PYTHONPATH: "${workspace.file_path}"
+            # MotherDuck token must be supplied by the job environment or a
+            # secret-backed environment variable. Do not hard-code it here.
