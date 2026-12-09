@@ -124,8 +124,14 @@ print("golden exit:", golden_code)
 # COMMAND ----------
 
 ddl_results = []
+catalog_ready = True
+catalog_error = None
 
 if RUN_DDL:
+    import sys
+    sys.path.insert(0, str(REPO_PATH))
+    from fundamentals_etl.ddl import split_statements
+
     ddl_dir = REPO_PATH / "ddl"
     files = [
         "00_catalog.sql",
@@ -137,24 +143,37 @@ if RUN_DDL:
         "05a_gold_metrics.sql",
     ]
     for name in files:
+        if not catalog_ready:
+            break
         text = (ddl_dir / name).read_text(encoding="utf-8")
-        for raw in text.split(";"):
-            stmt = "\n".join(
-                line for line in raw.splitlines()
-                if not line.strip().startswith("--")
-            ).strip()
-            if not stmt:
-                continue
+        # Strip comments BEFORE splitting. The DDL headers contain semicolons,
+        # and splitting first turns comment tails into bogus statements.
+        for stmt in split_statements(text):
+            first = stmt.splitlines()[0][:80] if stmt.splitlines() else stmt[:80]
+            is_catalog_stmt = first.upper().startswith(("CREATE CATALOG", "USE CATALOG"))
             try:
                 spark.sql(stmt)
-                ddl_results.append((name, "OK", stmt.splitlines()[0][:80]))
+                ddl_results.append((name, "OK", first))
             except Exception as exc:
-                ddl_results.append((name, "FAIL", f"{stmt.splitlines()[0][:60]} :: {exc}"))
+                ddl_results.append((name, "FAIL", f"{first[:60]} :: {exc}"))
+                if is_catalog_stmt:
+                    # Do not fall through and create tables in the default
+                    # catalog; stop and report the catalog problem.
+                    catalog_ready = False
+                    catalog_error = str(exc)
+                    break
+        if not catalog_ready:
+            break
+    if not catalog_ready:
+        print("DDL stopped: catalog is not ready. No tables were created in the default catalog.")
+        print("catalog error:", catalog_error)
+        print("Check SHOW CATALOGS / CREATE CATALOG privilege; see the SPEC.md fallback.")
 
 for row in ddl_results:
     print(f"{row[1]:4} {row[0]:20} {row[2]}")
 print("ddl statements:", len(ddl_results))
 print("ddl failures:", sum(1 for r in ddl_results if r[1] == "FAIL"))
+print("catalog ready:", catalog_ready)
 
 # COMMAND ----------
 
@@ -163,13 +182,15 @@ print("ddl failures:", sum(1 for r in ddl_results if r[1] == "FAIL"))
 
 # COMMAND ----------
 
-if RUN_DDL:
+if RUN_DDL and catalog_ready:
     try:
         display(spark.sql(f"SHOW TABLES IN {CATALOG}.ref"))
         display(spark.sql(f"SHOW TABLES IN {CATALOG}.bronze"))
         display(spark.sql(f"DESCRIBE EXTENDED {CATALOG}.gold.metrics_annual"))
     except Exception as exc:
         print("inspect failed:", exc)
+elif RUN_DDL:
+    print("skipping inspect: catalog is not ready")
 
 # COMMAND ----------
 
@@ -290,5 +311,6 @@ print("repo:", REPO_PATH)
 print("unit exit:", unit_code, "(0 = pass)")
 print("golden exit:", golden_code, "(0 = pass)")
 print("ddl failures:", sum(1 for r in ddl_results if r[1] == "FAIL"))
+print("catalog ready:", catalog_ready)
 print("manifest:", dest / "manifest.json")
 print("done")
