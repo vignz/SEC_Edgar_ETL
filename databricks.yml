@@ -1,0 +1,111 @@
+# Databricks Asset Bundle for the fundamentals ETL.
+# Build/deploy:
+#   databricks bundle validate
+#   databricks bundle deploy -t dev
+# Run one stage manually:
+#   databricks bundle run fundamentals_etl -t dev --params stage=ingest
+#
+# The job uses the repo files synced by the bundle. If your workspace does not
+# put the bundle root on PYTHONPATH, install the project wheel as a task
+# library and switch the tasks to python_wheel_task.
+
+bundle:
+  name: sec-edgar-etl
+
+variables:
+  catalog:
+    default: sec
+  raw_dir:
+    default: /Volumes/sec/bronze/raw
+
+environments:
+  - environment_key: default
+    spec:
+      environment_version: "6"
+
+resources:
+  jobs:
+    fundamentals_etl:
+      name: sec-edgar-etl-${bundle.target}
+      schedule:
+        quartz_cron_expression: "0 30 7 * * ?"
+        timezone_id: UTC
+        pause_status: PAUSED
+      tasks:
+        - task_key: ingest
+          environment_key: default
+          spark_python_task:
+            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            parameters: ["--stage", "ingest", "--dest", "${var.raw_dir}",
+                         "--manifest", "${var.raw_dir}/manifest.json"]
+          environment_variables:
+            SEC_CATALOG: "${var.catalog}"
+            PYTHONPATH: "${workspace.file_path}"
+
+        - task_key: bronze
+          depends_on: [{task_key: ingest}]
+          environment_key: default
+          spark_python_task:
+            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            parameters: ["--stage", "bronze", "--raw-dir", "${var.raw_dir}"]
+          environment_variables:
+            SEC_CATALOG: "${var.catalog}"
+            PYTHONPATH: "${workspace.file_path}"
+
+        - task_key: silver_facts
+          depends_on: [{task_key: bronze}]
+          environment_key: default
+          spark_python_task:
+            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            parameters: ["--stage", "silver_facts"]
+          environment_variables:
+            SEC_CATALOG: "${var.catalog}"
+            PYTHONPATH: "${workspace.file_path}"
+
+        - task_key: canonical
+          depends_on: [{task_key: silver_facts}]
+          environment_key: default
+          spark_python_task:
+            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            parameters: ["--stage", "canonical"]
+          environment_variables:
+            SEC_CATALOG: "${var.catalog}"
+            PYTHONPATH: "${workspace.file_path}"
+
+        - task_key: notes
+          depends_on: [{task_key: canonical}]
+          environment_key: default
+          spark_python_task:
+            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            parameters: ["--stage", "notes"]
+          environment_variables:
+            SEC_CATALOG: "${var.catalog}"
+            PYTHONPATH: "${workspace.file_path}"
+
+        - task_key: governance
+          depends_on: [{task_key: canonical}]
+          environment_key: default
+          spark_python_task:
+            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            parameters: ["--stage", "governance"]
+          environment_variables:
+            SEC_CATALOG: "${var.catalog}"
+            PYTHONPATH: "${workspace.file_path}"
+
+        - task_key: gold
+          depends_on: [{task_key: notes}, {task_key: governance}]
+          environment_key: default
+          spark_python_task:
+            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            parameters: ["--stage", "gold"]
+          environment_variables:
+            SEC_CATALOG: "${var.catalog}"
+            PYTHONPATH: "${workspace.file_path}"
+
+# Separate schedules should be added for:
+#   - quarterly insider bulk + Form 4 gap fill
+#   - quarterly 13F bulk + EFTS gap fill
+#   - monthly OpenFIGI CUSIP refresh
+#   - weekly parity diff
+# Build/publish tasks are omitted until gold.builder_inputs is populated by
+# the P9 orchestration adapter; add them as two more dependent tasks then.
