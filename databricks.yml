@@ -33,11 +33,18 @@ resources:
         - environment_key: default
           spec:
             environment_version: "6"
+      environment_variables:
+        - environment_variables_key: runtime_env
+          spec:
+            variables:
+              SEC_CATALOG: "${var.catalog}"
+              PYTHONPATH: "${workspace.file_path}"
       tasks:
         - task_key: ingest
           environment_key: default
+          environment_variables_key: runtime_env
           spark_python_task:
-            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            python_file: run_pipeline.py
             parameters:
               - "--stage"
               - "ingest"
@@ -49,8 +56,9 @@ resources:
         - task_key: bronze_companyfacts
           depends_on: [{task_key: ingest}]
           environment_key: default
+          environment_variables_key: runtime_env
           spark_python_task:
-            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            python_file: run_pipeline.py
             parameters:
               - "--stage"
               - "bronze"
@@ -62,8 +70,9 @@ resources:
         - task_key: bronze_submissions
           depends_on: [{task_key: ingest}]
           environment_key: default
+          environment_variables_key: runtime_env
           spark_python_task:
-            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            python_file: run_pipeline.py
             parameters:
               - "--stage"
               - "bronze"
@@ -75,8 +84,9 @@ resources:
         - task_key: bronze_fsds
           depends_on: [{task_key: ingest}]
           environment_key: default
+          environment_variables_key: runtime_env
           spark_python_task:
-            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            python_file: run_pipeline.py
             parameters:
               - "--stage"
               - "bronze"
@@ -88,8 +98,9 @@ resources:
         - task_key: bronze_fsnds
           depends_on: [{task_key: ingest}]
           environment_key: default
+          environment_variables_key: runtime_env
           spark_python_task:
-            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            python_file: run_pipeline.py
             parameters:
               - "--stage"
               - "bronze"
@@ -101,8 +112,9 @@ resources:
         - task_key: bronze_insider
           depends_on: [{task_key: ingest}]
           environment_key: default
+          environment_variables_key: runtime_env
           spark_python_task:
-            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            python_file: run_pipeline.py
             parameters:
               - "--stage"
               - "bronze"
@@ -114,8 +126,9 @@ resources:
         - task_key: bronze_f13
           depends_on: [{task_key: ingest}]
           environment_key: default
+          environment_variables_key: runtime_env
           spark_python_task:
-            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            python_file: run_pipeline.py
             parameters:
               - "--stage"
               - "bronze"
@@ -133,32 +146,42 @@ resources:
         - environment_key: default
           spec:
             environment_version: "6"
+      environment_variables:
+        - environment_variables_key: runtime_env
+          spec:
+            variables:
+              SEC_CATALOG: "${var.catalog}"
+              PYTHONPATH: "${workspace.file_path}"
       tasks:
         - task_key: silver_facts
           environment_key: default
+          environment_variables_key: runtime_env
           spark_python_task:
-            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            python_file: run_pipeline.py
             parameters: ["--stage", "silver_facts"]
           
         - task_key: canonical
           depends_on: [{task_key: silver_facts}]
           environment_key: default
+          environment_variables_key: runtime_env
           spark_python_task:
-            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            python_file: run_pipeline.py
             parameters: ["--stage", "canonical"]
           
         - task_key: notes
           depends_on: [{task_key: silver_facts}]
           environment_key: default
+          environment_variables_key: runtime_env
           spark_python_task:
-            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            python_file: run_pipeline.py
             parameters: ["--stage", "notes"]
           
         - task_key: insider
           depends_on: [{task_key: silver_facts}]
           environment_key: default
+          environment_variables_key: runtime_env
           spark_python_task:
-            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            python_file: run_pipeline.py
             parameters: ["--stage", "governance"]
           
         # 13F silver is NOT wired: the current governance stage handles
@@ -175,11 +198,18 @@ resources:
         - environment_key: default
           spec:
             environment_version: "6"
+      environment_variables:
+        - environment_variables_key: runtime_env
+          spec:
+            variables:
+              SEC_CATALOG: "${var.catalog}"
+              PYTHONPATH: "${workspace.file_path}"
       tasks:
         - task_key: gold_metrics
           environment_key: default
+          environment_variables_key: runtime_env
           spark_python_task:
-            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            python_file: run_pipeline.py
             parameters: ["--stage", "gold"]
           
         # MISSING: builder_inputs, peers, checks, alerts, summaries.
@@ -192,8 +222,9 @@ resources:
         - task_key: publish
           depends_on: [{task_key: gold_metrics}]
           environment_key: default
+          environment_variables_key: runtime_env
           spark_python_task:
-            python_file: fundamentals_etl/jobs/databricks_pipeline.py
+            python_file: run_pipeline.py
             parameters: ["--stage", "publish", "--database", "sec_serving"]
           # MotherDuck token must be supplied by the job environment or a
           # secret-backed environment variable. Do not hard-code it here.
