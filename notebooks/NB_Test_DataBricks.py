@@ -1,4 +1,8 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# ///
 # MAGIC %md
 # MAGIC # NB_Test_DataBricks
 # MAGIC
@@ -68,6 +72,7 @@ print("python:", sys.version.split()[0])
 # COMMAND ----------
 
 # MAGIC %pip install pytest duckdb
+# MAGIC %restart_python
 
 # COMMAND ----------
 
@@ -78,12 +83,29 @@ print("python:", sys.version.split()[0])
 
 import os
 import sys
+from pathlib import Path
+
+_repo_override = dbutils.widgets.get("repo_path").strip()
+if _repo_override:
+    REPO_PATH = Path(_repo_override)
+else:
+    _nb = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()
+    _here = Path("/Workspace" + _nb)
+    _candidates = [_here.parent.parent, _here.parent]
+    REPO_PATH = next(
+        (p for p in _candidates if (p / "fundamentals_etl").exists()),
+        _candidates[0],
+    )
 
 os.chdir(REPO_PATH)
 sys.path.insert(0, str(REPO_PATH))
 print("cwd:", os.getcwd())
 
 import pytest
+
+# /Workspace repo dirs do not support __pycache__ creation, which pytest's
+# assertion-rewrite cache needs; skip bytecode writes for this session.
+sys.dont_write_bytecode = True
 
 unit_code = pytest.main(["tests", "-q"])
 golden_code = pytest.main(["tools/Stmt_Analysis/test_golden_master.py", "-q"])
