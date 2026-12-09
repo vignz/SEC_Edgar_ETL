@@ -33,6 +33,11 @@ resources:
         - environment_key: default
           spec:
             environment_version: "6"
+            dependencies:
+              - duckdb==2.0.1
+              - pandas>=2.0.0
+              - numpy>=1.24.0
+              - requests>=2.31.0
       environment_variables:
         - environment_variables_key: runtime_env
           spec:
@@ -146,6 +151,11 @@ resources:
         - environment_key: default
           spec:
             environment_version: "6"
+            dependencies:
+              - duckdb==2.0.1
+              - pandas>=2.0.0
+              - numpy>=1.24.0
+              - requests>=2.31.0
       environment_variables:
         - environment_variables_key: runtime_env
           spec:
@@ -198,6 +208,11 @@ resources:
         - environment_key: default
           spec:
             environment_version: "6"
+            dependencies:
+              - duckdb==2.0.1
+              - pandas>=2.0.0
+              - numpy>=1.24.0
+              - requests>=2.31.0
       environment_variables:
         - environment_variables_key: runtime_env
           spec:

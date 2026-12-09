@@ -10,8 +10,6 @@ import os
 from datetime import date, datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-import duckdb
-
 DOC_COLUMNS = (
     "ticker", "schema_version", "cik", "as_of", "latest_filing_date",
     "built_at", "content_hash", "builder_version", "peer_set_version",
@@ -60,6 +58,8 @@ _SERVING_DDL = (
 
 def connect_motherduck(database: str = "sec_serving", token: Optional[str] = None):
     """Connect to MotherDuck (``md:sec_serving``) or a local DuckDB file."""
+    import duckdb  # lazy: non-publish stages do not need duckdb
+
     token = token or os.getenv("motherduck_token")
     if database.startswith("md:"):
         if not token:
