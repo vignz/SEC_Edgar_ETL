@@ -1,0 +1,171 @@
+# Financial Analysis Report: Golden Test Co
+Generated: 2026-11-23 12:00 UTC
+P0 Data-Consistency Checks (target + peers, 1 companies): 0 failure(s), 8 skipped — see Data Quality & Governance Signals
+
+## Company Overview
+- Name: Golden Test Co
+- Ticker: GOLD
+- CIK: 0000000000
+- SIC: 3571 - Electronic Computers
+- Industry: Technology
+- Shares Outstanding: 15,000,000,000 [cover_page]
+- Diluted Shares (weighted avg, latest annual): 15,000,000,000
+
+## Extended Metrics (typed series — as of 2025-09-30)
+- ROIC (Gross): 66.6% [derived] (Benchmark: > 15% good)
+- ROIC (Net): null (DISTORTED_DENOMINATOR — net invested capital collapsed (excess cash exceeds debt+equity shell); roic_net suppressed, roic_gross unaffected)
+- NOPAT: $112.28B [derived]
+- NOPAT (normalized): null (MISSING_TAG — tag not found in filing (XBRL tag chain has no match))
+- EBITDA: $144.75B [derived]
+- EBIT: $133.05B [derived]
+- Impairment Charges: null (MISSING_TAG — tag not found in filing (XBRL tag chain has no match))
+- R&D Expense: null (MISSING_TAG — tag not found in filing (XBRL tag chain has no match))
+- SG&A Expense: null (MISSING_TAG — tag not found in filing (XBRL tag chain has no match))
+- Share-based Compensation: $11.00B
+- SBC / Revenue: 2.6% [derived] (Benchmark: dilution-funded cost — primary economic cost at software/AI issuers)
+- SBC / Opex: 20.4% [derived] (Benchmark: SBC ÷ (gross profit − operating income; operating income ex-one-time when material; excludes COGS) — share of operating spend paid in stock)
+- Share Repurchases: $90.00B
+- Dividends Paid: $15.00B
+- Total Capital Returned: $105.00B [derived]
+- Marketable Securities (non-current): $77.72B
+- Net Debt (debt + leases - cash - all securities): $-33.76B [derived]
+- Insurance Reserves (current): null (MISSING_TAG — tag not found in filing (XBRL tag chain has no match))
+- Insurance Reserves (non-current): null (MISSING_TAG — tag not found in filing (XBRL tag chain has no match))
+- Short-term Borrowings (commercial paper): $1.00B
+- Term Debt (current): $10.00B
+- Term Debt (non-current): $88.90B
+- DSO (days): +18.4 days [derived]
+- DIO (days): +11.6 days [derived]
+- DPO (days): +108.3 days [derived]
+- Cash Conversion Cycle (days): -78.3 days [derived] (Benchmark: negative = suppliers finance operations)
+- FCF Conversion (FCF / OCF): 0.89 [derived] (Benchmark: > 0.8 good)
+- Effective Tax Rate: 15.6% [derived] (Benchmark: ~15-25% typical)
+- Cash Tax Conversion (cash/book): null (MISSING_TAG — tag not found in filing (XBRL tag chain has no match))
+- Cash Taxes Paid: null (MISSING_TAG — tag not found in filing (XBRL tag chain has no match))
+- Net Income (normalized): null (MISSING_TAG — tag not found in filing (XBRL tag chain has no match))
+
+## Capital Allocation (multi-year)
+| Metric | 2025-09-30 | 2024-09-30 |
+|---|---|---|
+| Share repurchases | $90.00B | $95.00B |
+| Dividends paid | $15.00B | $15.20B |
+| Total capital returned | $105.00B | $110.20B |
+| Total returned, % of net income | 93.7% | 117.6% |
+| Total returned, % of FCF | 106.3% | 101.2% |
+| Buybacks, % of FCF | 91.1% | 87.3% |
+| Diluted shares (weighted avg) | 15.00B | 15.40B |
+
+## Annual Filing Notes
+
+### Contractual Maturities (undiscounted cash flows)
+- ⚠ Debt-maturity ladder not machine-readable from the filing notes (no year-by-year schedule extracted). For a levered issuer the maturity wall is decision-critical — refer to the debt note in the annual filing. This is an extraction limitation, not an absence of debt.
+
+## Tax Quality
+
+### Effective Tax Rate Bridge
+| Metric | 2025-09-30 | 2024-09-30 |
+|---|---|---|
+| Pretax Income | $132.73B | $109.80B |
+| Income Tax Expense | $20.72B | $16.20B |
+| Effective Tax Rate | 15.6% | 14.8% |
+| Cash Taxes Paid | N/A | N/A |
+| Cash Tax Conversion | N/A | N/A |
+| Net Income (reported) | $112.01B | $93.70B |
+| Net Income (normalized) | N/A | N/A |
+| NOPAT (raw) | $112.28B | N/A |
+| NOPAT (normalized) | N/A | N/A |
+
+
+## Insider Activity Summary
+- Total Filings: 10
+- Primary Activity: Net Selling
+- Signal scope: rolling 24 months / 8 calendar quarters (2025Q1..2026Q4)
+- Net Shares Traded (open-market, discretionary, 24-month): -30,000
+- Net Value Traded (open-market, discretionary, 24-month): $-6.00M
+- Total Purchases (open-market, discretionary, 24-month): 2
+- Total Sales (open-market, discretionary, 24-month): 2
+- Full-window context (2026-05-01 to 2026-07-15, 4 discretionary tx): net -30,000 shares / $-6.00M — context only, NOT the headline signal
+- 10b5-1 Plan Sales (separate bucket, excluded from signal): 1 sales / 20,000 shares / $4.0M
+- Same-Day Exercise-and-Sell Pairs (mechanical, excluded from signal): 1 sales / 8,000 shares / $1.6M
+- Non-Discretionary / Compensation-Related (excluded from signal): 4 rows (grants A: 1, option exercises M: 1, tax withholding F: 1, gifts G: 1)
+- Discretionary Sales as % of Holdings (where reported): 25.0%
+- Unique Insiders: 4
+- 10b5-1 Plans Present: Yes
+- Signal: BEARISH (net insider selling, discretionary open-market) (0.000% of shares outstanding) — below 0.1% threshold, likely noise
+- Quarterly-vs-Summary Reconciliation: OK (quarterly rows sum to the totals above)
+
+### Quarterly Breakdown (calendar quarters; trailing 24 months 2025Q1..2026Q4; open-market Form 4 codes only)
+| Quarter | Buys (disc.) | Sales (disc.) | Sales (10b5-1) | Net Shares | Net Value |
+|---------|-------------|---------------|----------------|------------|-----------|
+| 2026Q2 | 1 | 1 | 1 | -15,000 | $-3.0M |
+| 2026Q3 | 1 | 1 | 0 | -15,000 | $-3.0M |
+
+Discretionary = not under a 10b5-1 plan and not part of a same-day exercise-and-sell pair (issue #9). Grants (A), option exercises (M), tax withholding (F), gifts (G), same-day exercise-and-sell S legs and other non-open-market codes are excluded from this table and reported in the summary's compensation / mechanical buckets.
+
+Trailing 4 quarters (2025Q4..2026Q3, discretionary open-market, quarters with no activity = 0): net -30,000 shares / $-6.0M — a 4-quarter sub-metric inside the 24-month headline; the longer full window is reported as context in the Insider Activity Summary.
+
+### Top 5 Insider Sales (open-market, last 24 months)
+- Dan Officer (nan): Sold 40,000 shares for $8.00M on 2026-05-01
+- Dan Officer (nan): Sold 30,000 shares for $6.00M on 2026-05-01
+- Carol Officer (nan): Sold 20,000 shares for $4.00M on 2026-06-10 [10b5-1, excluded from signal]
+- Carol Officer (nan): Sold 8,000 shares for $1.60M on 2026-08-01
+
+### Top 5 Insider Purchases (open-market, last 24 months)
+- Alice Officer (nan): Bought 5,000 shares for $1.00M on 2026-06-02
+- Bob Director (nan): Bought 5,000 shares for $1.00M on 2026-07-15
+
+### Recent Insider Activity (last 90 days)
+- No insider transactions filed in the last 90 days
+
+## Institutional Buy/Sell Activity
+- Total Managers Tracked: 1
+- New Positions: 0
+- Increased: 1
+- Decreased: 0
+- Closed: 0
+- Net Flow Direction: INFLOW (net buying)
+- Total Value Exited: $0
+- Total Value Added: $125,000
+
+### Top 5 Institutional Buyers
+- Manager 0: +500 shares (+$125,000) (INCREASED) | period: 2026-03-31 → 2026-06-30
+
+### Top 5 Institutional Sellers
+- No institutional sellers in this period
+
+## Data Quality & Governance Signals (typed report)
+- Null leaves: 105 (every null carries a reason + attempted tags)
+  - operating_lease_liabilities [2025-09-30]: MISSING_TAG — tag not found in filing (XBRL tag chain has no match) (tried: OperatingLeaseLiability, OperatingLeaseLiabilitiesNoncurrent, OperatingLeaseLiabilityNoncurrent...)
+  - finance_lease_liabilities_current [2025-09-30]: MISSING_TAG — tag not found in filing (XBRL tag chain has no match) (tried: FinanceLeaseLiabilityCurrent...)
+  - finance_lease_liabilities_noncurrent [2025-09-30]: MISSING_TAG — tag not found in filing (XBRL tag chain has no match) (tried: FinanceLeaseLiabilityNoncurrent, FinanceLeaseLiability...)
+  - notes_payable_current [2025-09-30]: MISSING_TAG — tag not found in filing (XBRL tag chain has no match) (tried: NotesPayableCurrent...)
+  - notes_payable_noncurrent [2025-09-30]: MISSING_TAG — tag not found in filing (XBRL tag chain has no match) (tried: NotesPayableNoncurrent...)
+  - insurance_reserves_current [2025-09-30]: MISSING_TAG — tag not found in filing (XBRL tag chain has no match) (tried: InsuranceAndReinsuranceReservesCurrent, LiabilitiesRelatedToInsuranceOperationsCurrent, InsuranceLiabilitiesForInsuranceContractsCurrent...)
+  - insurance_reserves_noncurrent [2025-09-30]: MISSING_TAG — tag not found in filing (XBRL tag chain has no match) (tried: InsuranceAndReinsuranceReservesNoncurrent, LiabilitiesRelatedToInsuranceOperationsNoncurrent, InsuranceLiabilitiesForInsuranceContractsNoncurrent...)
+  - depreciation [2025-09-30]: MISSING_TAG — tag not found in filing (XBRL tag chain has no match) (tried: Depreciation...)
+  - amortization [2025-09-30]: MISSING_TAG — tag not found in filing (XBRL tag chain has no match) (tried: AmortizationOfIntangibleAssets...)
+  - impairment_charges [2025-09-30]: MISSING_TAG — tag not found in filing (XBRL tag chain has no match) (tried: AssetImpairmentCharges, ImpairmentOfLongLivedAssetsToBeDisposedOf, ImpairmentOfLongLivedAssetsToBeHeldAndUsed...)
+  - restructuring_charges [2025-09-30]: MISSING_TAG — tag not found in filing (XBRL tag chain has no match) (tried: RestructuringCharges, RestructuringAndRelatedCostIncurredCost...)
+  - gain_loss_contingent_consideration [2025-09-30]: MISSING_TAG — tag not found in filing (XBRL tag chain has no match) (tried: BusinessCombinationContingentConsiderationArrangementsChangeInAmountOfContingentConsiderationLiability1, GainLossOnContingentConsideration...)
+  - gain_loss_debt_extinguishment [2025-09-30]: MISSING_TAG — tag not found in filing (XBRL tag chain has no match) (tried: GainsLossesOnExtinguishmentOfDebt, GainLossOnExtinguishmentOfDebt...)
+  - interest_income [2025-09-30]: MISSING_TAG — tag not found in filing (XBRL tag chain has no match) (tried: InvestmentIncomeInterest, InterestIncomeOther...)
+  - other_income_loss [2025-09-30]: MISSING_TAG — tag not found in filing (XBRL tag chain has no match) (tried: OtherNonoperatingIncomeExpense, OtherNonoperatingIncomeExpenseLoss, GainLossOnMarketableSecurities...)
+  - interest_expense_net [2025-09-30]: MISSING_TAG — tag not found in filing (XBRL tag chain has no match) (tried: InterestIncomeExpenseNet...)
+  - interest_expense [2025-09-30]: MISSING_TAG — tag not found in filing (XBRL tag chain has no match) (tried: InterestExpense, InterestExpenseNonoperating, InterestExpenseDebt...)
+  - cash_paid_for_interest [2025-09-30]: MISSING_TAG — tag not found in filing (XBRL tag chain has no match) (tried: InterestPaid, InterestPaidNet, CashPaidForInterest...)
+  - cash_paid_for_taxes [2025-09-30]: MISSING_TAG — tag not found in filing (XBRL tag chain has no match) (tried: IncomeTaxPaidCashFlowStatement, IncomeTaxesPaid, CashPaidForIncomeTaxes...)
+  - equity_method_income [2025-09-30]: MISSING_TAG — tag not found in filing (XBRL tag chain has no match) (tried: IncomeLossFromEquityMethodInvestments...)
+  - ... and 85 more null leaves
+- Inconsistencies (P0 checks): 0 raised (from 26 checks; 18 passed, 8 skipped with reason)
+  - None — all runnable P0 checks passed
+  - SKIPPED(interest_coverage is null) [CHK01_COVERAGE_POSITIVE] (period: 2025-09-30)
+  - SKIPPED(interest_expense is null) [CHK02_INTEREST_EXPENSE_SANITY] (period: 2025-09-30)
+  - SKIPPED(operating expenses (R&D and/or SG&A) not disclosed) [CHK08_OPERATING_INCOME_IDENTITY] (period: 2025-09-30)
+  - SKIPPED(interest_coverage is null) [CHK01_COVERAGE_POSITIVE] (period: 2024-09-30)
+  - SKIPPED(interest_expense is null) [CHK02_INTEREST_EXPENSE_SANITY] (period: 2024-09-30)
+  - SKIPPED(operating expenses (R&D and/or SG&A) not disclosed) [CHK08_OPERATING_INCOME_IDENTITY] (period: 2024-09-30)
+  - SKIPPED(growth table not supplied) [CHK09_GROWTH_RECOMPUTE] (period: 2025-09-30)
+  - SKIPPED(growth table not supplied) [CHK10_CAGR_EXPONENT] (period: 2025-09-30)
+- Filing metadata issues: 0 (future filed_dates / lag violations)
+- Form 4 open-market signal: BEARISH (net open-market shares: -30,000, 24-month 2025Q1..2026Q4; quarterly-vs-summary reconciliation: OK)
+- 13F holdings signal: INFLOW (anchor 2026Q2, 25 managers; coverage 83.3% of ~30 filers)

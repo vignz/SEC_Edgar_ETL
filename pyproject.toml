@@ -1,0 +1,32 @@
+[project]
+name = "sec-edgar-etl"
+version = "0.1.0"
+description = "SEC EDGAR bulk ETL for fundamentals_v1 (Steps 4-6)"
+requires-python = ">=3.13"
+dependencies = [
+    "pandas>=2.0.0",
+    "numpy>=1.24.0",
+    "requests>=2.31.0",
+    "duckdb>=1.0.0",
+    "pyarrow>=15.0.0",
+]
+
+[project.optional-dependencies]
+# Needed only by the precompute job that calls analyzer-bound accessors
+# (get_ratios, get_alerts, insider/13F summaries). The serverless builder
+# imports only the pure modules and does not need this extra.
+precompute = ["edgartools>=4.21.3"]
+dev = ["pytest>=7.0.0"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["fundamentals_etl", "tools"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration: requires live SEC/OpenFIGI/MotherDuck access",
+]

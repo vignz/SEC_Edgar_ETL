@@ -1,0 +1,1 @@
+"""Seed generators for ref tables and DDL."""

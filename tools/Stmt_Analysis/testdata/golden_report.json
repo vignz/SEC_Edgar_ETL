@@ -1,0 +1,2151 @@
+{
+  "schema": "fundamentals_v1",
+  "version": "2026-11-23.1",
+  "as_of": "2026-11-23",
+  "generated_utc": "2026-11-23T12:00:00Z",
+  "ticker": "GOLD",
+  "company": "Golden Test Co",
+  "cik": "0000000000",
+  "sic": "3571",
+  "sic_description": "Electronic Computers",
+  "industry": "Technology",
+  "reporting_currency": "USD",
+  "is_foreign_private_issuer": false,
+  "fiscal_year_end": "0930",
+  "conventions": {
+    "money": "absolute amounts in the issuer's reporting currency (USD); full precision, NOT converted",
+    "ratios_and_growth": "fractions (0.183 = 18.3%)",
+    "series_order": "annual_series arrays follow periods.annual order, newest first",
+    "null": "value not available; data_quality.null_leaves_by_field carries the reason",
+    "outflows_positive": "costs, capex, share repurchases, dividends stored as positive magnitudes",
+    "tax_sign": "income_tax_expense: positive = expense, negative = benefit"
+  },
+  "field_glossary": {
+    "gross_profit": "revenue minus cost of revenue; constructed when the filer reports no gross-profit line — cross-issuer gross-margin comparisons ride on cost classification, treat with care",
+    "total_debt": "sum of debt/borrowing/lease components from the typed chains — never total_liabilities (combined Liab+Equity tags are excluded)",
+    "net_debt": "(total_debt + operating_lease_liabilities) - (cash + all marketable securities)",
+    "one_time_items_pretax": "pretax one-time items (impairment, restructuring, contingent-consideration and debt-extinguishment gains); above 5% of revenue the adjusted_* metrics are emitted alongside, never replacing, the raw values",
+    "altman_z_score": "supplementary screen; the zone lives in meta — treat as one input, not a verdict",
+    "equity_base_depressed": "peer-comparison flag for ROE / Debt-to-Equity / Equity-Multiplier rows when a company's equity base is depressed; flagged rows are masked in peer percentiles",
+    "cash_conversion_cycle": "DSO + DIO - DPO on a 365-day basis"
+  },
+  "company_detail": {
+    "exchanges": [
+      "NASDAQ"
+    ],
+    "website": "https://example.invalid",
+    "description": "Golden master test company.",
+    "shares_outstanding_cover": 15000000000,
+    "shares_outstanding_cover_source": "cover_page",
+    "diluted_shares_weighted_latest_annual": 15000000000.0,
+    "adr_ratio": null,
+    "sector_profile": {
+      "sector": "Technology",
+      "industry": "Electronic Computers"
+    }
+  },
+  "periods": {
+    "annual": {
+      "form": "10-K",
+      "labels": [
+        "FY2025",
+        "FY2024"
+      ],
+      "ends": [
+        "2025-09-30",
+        "2024-09-30"
+      ],
+      "filed_dates": [
+        "2025-10-31",
+        "2024-11-01"
+      ]
+    },
+    "latest_quarter": null,
+    "ttm": null
+  },
+  "data_quality": {
+    "source": "SEC EDGAR (XBRL 10-K/10-Q statements, Form 4, 13F) via typed extraction",
+    "annual_latest": {
+      "form": "10-K",
+      "period_end": "2025-09-30",
+      "filed_date": "2025-10-31",
+      "accession_number": "0000320193-25-000079"
+    },
+    "quarterly_latest": null,
+    "p0_consistency_checks": {
+      "target": {
+        "run": 26,
+        "passed": 18,
+        "failures": [],
+        "skipped_count": 8
+      },
+      "peers": {},
+      "note": "the suite runs for the target and every peer in module 5"
+    },
+    "null_leaves_total": 105,
+    "null_leaves_by_field": {
+      "accruals_ratio": {
+        "reasons": [
+          "MISSING_PRIOR_PERIOD"
+        ],
+        "periods": [
+          "2024-09-30"
+        ]
+      },
+      "amortization": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "cash_paid_for_interest": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "cash_paid_for_taxes": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "deferred_revenue_current": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "deferred_revenue_noncurrent": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "deposits": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "depreciation": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "dupont_3_step": {
+        "reasons": [
+          "MISSING_PRIOR_PERIOD"
+        ],
+        "periods": [
+          "2024-09-30"
+        ]
+      },
+      "dupont_5_step": {
+        "reasons": [
+          "MISSING_PRIOR_PERIOD"
+        ],
+        "periods": [
+          "2024-09-30"
+        ]
+      },
+      "equity_base_depressed": {
+        "reasons": [
+          "MISSING_PRIOR_PERIOD"
+        ],
+        "periods": [
+          "2024-09-30"
+        ]
+      },
+      "equity_method_income": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "equity_multiplier": {
+        "reasons": [
+          "MISSING_PRIOR_PERIOD"
+        ],
+        "periods": [
+          "2024-09-30"
+        ]
+      },
+      "finance_lease_liabilities_current": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "finance_lease_liabilities_noncurrent": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "funds_from_operations": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "gain_loss_contingent_consideration": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "gain_loss_debt_extinguishment": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "goodwill": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "impairment_charges": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "insurance_reserves_current": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "insurance_reserves_noncurrent": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "intangibles": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "interest_coverage": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "interest_expense": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "interest_expense_net": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "interest_income": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "loans_and_leases_receivable": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "market_cap": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "marketable_securities_noncurrent": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2024-09-30"
+        ]
+      },
+      "mezzanine_equity": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "nci_income": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "net_interest_income": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "nonredeemable_nci": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "notes_payable_current": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "notes_payable_noncurrent": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "operating_lease_liabilities": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "other_income_loss": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "preferred_dividends": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "preferred_equity": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "redeemable_nci": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "regulatory_assets": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "regulatory_liabilities": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "research_and_development_expense": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "restructuring_charges": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "retained_earnings": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "roa": {
+        "reasons": [
+          "MISSING_PRIOR_PERIOD"
+        ],
+        "periods": [
+          "2024-09-30"
+        ]
+      },
+      "roe": {
+        "reasons": [
+          "MISSING_PRIOR_PERIOD"
+        ],
+        "periods": [
+          "2024-09-30"
+        ]
+      },
+      "roic": {
+        "reasons": [
+          "DISTORTED_DENOMINATOR",
+          "MISSING_PRIOR_PERIOD"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "roic_gross": {
+        "reasons": [
+          "MISSING_PRIOR_PERIOD"
+        ],
+        "periods": [
+          "2024-09-30"
+        ]
+      },
+      "roic_net": {
+        "reasons": [
+          "DISTORTED_DENOMINATOR",
+          "MISSING_PRIOR_PERIOD"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "segment_operating_income": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "segment_revenue": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "selling_general_and_admin_expense": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "total_comprehensive_income": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "total_interest_income": {
+        "reasons": [
+          "MISSING_TAG"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      },
+      "total_shareholder_yield": {
+        "reasons": [
+          "NOT_APPLICABLE"
+        ],
+        "periods": [
+          "2025-09-30",
+          "2024-09-30"
+        ]
+      }
+    },
+    "coverage_gates": {
+      "form4": "met",
+      "form13f": "met"
+    },
+    "extraction_gaps": [
+      "segment note not machine-readable / not extracted",
+      "debt maturity ladder not machine-readable; only lease maturities may exist",
+      "amortization: null in every period (MISSING_TAG)",
+      "cash_paid_for_interest: null in every period (MISSING_TAG)",
+      "cash_paid_for_taxes: null in every period (MISSING_TAG)",
+      "deferred_revenue_current: null in every period (MISSING_TAG)",
+      "deferred_revenue_noncurrent: null in every period (MISSING_TAG)",
+      "deposits: null in every period (MISSING_TAG)",
+      "depreciation: null in every period (MISSING_TAG)",
+      "equity_method_income: null in every period (MISSING_TAG)",
+      "finance_lease_liabilities_current: null in every period (MISSING_TAG)",
+      "finance_lease_liabilities_noncurrent: null in every period (MISSING_TAG)",
+      "funds_from_operations: null in every period (MISSING_TAG)",
+      "gain_loss_contingent_consideration: null in every period (MISSING_TAG)",
+      "gain_loss_debt_extinguishment: null in every period (MISSING_TAG)",
+      "goodwill: null in every period (MISSING_TAG)",
+      "impairment_charges: null in every period (MISSING_TAG)",
+      "insurance_reserves_current: null in every period (MISSING_TAG)",
+      "insurance_reserves_noncurrent: null in every period (MISSING_TAG)",
+      "intangibles: null in every period (MISSING_TAG)",
+      "interest_coverage: null in every period (MISSING_TAG)",
+      "interest_expense: null in every period (MISSING_TAG)",
+      "interest_expense_net: null in every period (MISSING_TAG)",
+      "interest_income: null in every period (MISSING_TAG)",
+      "loans_and_leases_receivable: null in every period (MISSING_TAG)",
+      "market_cap: null in every period (MISSING_TAG)",
+      "mezzanine_equity: null in every period (MISSING_TAG)",
+      "nci_income: null in every period (MISSING_TAG)",
+      "net_interest_income: null in every period (MISSING_TAG)",
+      "nonredeemable_nci: null in every period (MISSING_TAG)",
+      "notes_payable_current: null in every period (MISSING_TAG)",
+      "notes_payable_noncurrent: null in every period (MISSING_TAG)",
+      "operating_lease_liabilities: null in every period (MISSING_TAG)",
+      "other_income_loss: null in every period (MISSING_TAG)",
+      "preferred_dividends: null in every period (MISSING_TAG)",
+      "preferred_equity: null in every period (MISSING_TAG)",
+      "redeemable_nci: null in every period (MISSING_TAG)",
+      "regulatory_assets: null in every period (MISSING_TAG)",
+      "regulatory_liabilities: null in every period (MISSING_TAG)",
+      "research_and_development_expense: null in every period (MISSING_TAG)",
+      "restructuring_charges: null in every period (MISSING_TAG)",
+      "retained_earnings: null in every period (MISSING_TAG)",
+      "roic: null in every period (DISTORTED_DENOMINATOR, MISSING_PRIOR_PERIOD)",
+      "roic_net: null in every period (DISTORTED_DENOMINATOR, MISSING_PRIOR_PERIOD)",
+      "segment_operating_income: null in every period (MISSING_TAG)",
+      "segment_revenue: null in every period (MISSING_TAG)",
+      "selling_general_and_admin_expense: null in every period (MISSING_TAG)",
+      "total_comprehensive_income: null in every period (MISSING_TAG)",
+      "total_interest_income: null in every period (MISSING_TAG)"
+    ]
+  },
+  "valuation_inputs": {
+    "price": 230.0,
+    "price_as_of": "2026-11-23",
+    "price_source": "Tradier",
+    "shares_outstanding_cover": 15000000000,
+    "diluted_shares_weighted_latest_annual": 15000000000.0,
+    "market_cap_derived": 3450000000000.0,
+    "enterprise_value_derived": 3416240000000.0,
+    "multiples": {
+      "eps_ttm": 7.467333333333333,
+      "pe_ttm": 30.80082135523614,
+      "ev_ebitda_ttm": 23.60096718480138,
+      "ev_sales_ttm": 8.208958093041138,
+      "fcf_yield_ttm": 0.028628985507246376,
+      "total_shareholder_yield_ttm": 0.030434782608695653,
+      "price_to_book": 46.7923504679235,
+      "price_to_book_reliable": false,
+      "denominator_basis": {
+        "net_income": "annual",
+        "ebitda": "annual",
+        "revenue": "annual",
+        "free_cash_flow": "annual",
+        "capital_returned": "annual"
+      },
+      "null_reasons": {},
+      "methodology": "TTM denominators preferred, latest annual fallback; P/E uses TTM net income / diluted shares; EV = market cap + net debt (debt + leases - cash - all securities); yields = TTM flow / market cap; P/B flagged unreliable when equity base is depressed"
+    }
+  },
+  "modules": [
+    {
+      "id": 4,
+      "method": "10-K / 10-Q financial statements (SEC EDGAR XBRL)",
+      "annual_series": {
+        "labels": [
+          "FY2025",
+          "FY2024"
+        ],
+        "ends": [
+          "2025-09-30",
+          "2024-09-30"
+        ],
+        "filed_dates": [
+          "2025-10-31",
+          "2024-11-01"
+        ],
+        "forms": [
+          "10-K",
+          "10-K"
+        ],
+        "metrics": {
+          "accounts_payable": {
+            "unit": "USD",
+            "values": [
+              68000000000.0,
+              68900000000.0
+            ]
+          },
+          "accounts_receivable_net": {
+            "unit": "USD",
+            "values": [
+              21000000000.0,
+              24300000000.0
+            ]
+          },
+          "amortization": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "capital_expenditures": {
+            "unit": "USD",
+            "values": [
+              12710000000.0,
+              9450000000.0
+            ]
+          },
+          "capital_returned": {
+            "unit": "USD",
+            "values": [
+              105000000000.0,
+              110200000000.0
+            ],
+            "derived": true
+          },
+          "cash_and_equivalents": {
+            "unit": "USD",
+            "values": [
+              29940000000.0,
+              29940000000.0
+            ]
+          },
+          "cash_paid_for_interest": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "cash_paid_for_taxes": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "cost_of_revenue": {
+            "unit": "USD",
+            "values": [
+              229160000000.0,
+              210350000000.0
+            ]
+          },
+          "current_assets": {
+            "unit": "USD",
+            "values": [
+              83730000000.0,
+              152980000000.0
+            ]
+          },
+          "current_liabilities": {
+            "unit": "USD",
+            "values": [
+              41550000000.0,
+              81270000000.0
+            ]
+          },
+          "debt_due_within_one_year": {
+            "unit": "USD",
+            "values": [
+              11000000000.0,
+              20900000000.0
+            ],
+            "derived": true
+          },
+          "deferred_revenue_current": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "deferred_revenue_noncurrent": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "deposits": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "depreciation": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "depreciation_and_amortization": {
+            "unit": "USD",
+            "values": [
+              11700000000.0,
+              11450000000.0
+            ]
+          },
+          "diluted_shares": {
+            "unit": "shares",
+            "values": [
+              15000000000.0,
+              15400000000.0
+            ]
+          },
+          "dividends_paid": {
+            "unit": "USD",
+            "values": [
+              15000000000.0,
+              15200000000.0
+            ]
+          },
+          "ebit": {
+            "unit": "USD",
+            "values": [
+              133050000000.00002,
+              123200000000.0
+            ],
+            "derived": true
+          },
+          "ebitda": {
+            "unit": "USD",
+            "values": [
+              144750000000.0,
+              134650000000.0
+            ],
+            "derived": true
+          },
+          "equity_bridge_explained": {
+            "unit": "USD",
+            "values": [
+              16780000000.0,
+              null
+            ],
+            "derived": true
+          },
+          "equity_bridge_residual": {
+            "unit": "USD",
+            "values": [
+              0.0,
+              null
+            ],
+            "derived": true
+          },
+          "equity_method_income": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "finance_lease_liabilities_current": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "finance_lease_liabilities_noncurrent": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "free_cash_flow": {
+            "unit": "USD",
+            "values": [
+              98770000000.0,
+              108850000000.0
+            ],
+            "derived": true
+          },
+          "funds_from_operations": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "gain_loss_contingent_consideration": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "gain_loss_debt_extinguishment": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "goodwill": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "gross_profit": {
+            "unit": "USD",
+            "values": [
+              187000000000.0,
+              180650000000.0
+            ]
+          },
+          "impairment_charges": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "income_tax_expense": {
+            "unit": "USD",
+            "values": [
+              20720000000.0,
+              16200000000.0
+            ]
+          },
+          "insurance_reserves_current": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "insurance_reserves_noncurrent": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "intangibles": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "interest_expense": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "interest_expense_net": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "interest_income": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "inventory_net": {
+            "unit": "USD",
+            "values": [
+              7300000000.0,
+              7300000000.0
+            ]
+          },
+          "invested_capital_gross": {
+            "unit": "USD",
+            "values": [
+              173630000000.0,
+              null
+            ],
+            "derived": true
+          },
+          "invested_capital_net": {
+            "unit": "USD",
+            "values": [
+              39970000000.0,
+              null
+            ],
+            "derived": true
+          },
+          "loans_and_leases_receivable": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "long_term_debt_current": {
+            "unit": "USD",
+            "values": [
+              10000000000.0,
+              10900000000.0
+            ]
+          },
+          "long_term_debt_noncurrent": {
+            "unit": "USD",
+            "values": [
+              88900000000.0,
+              85750000000.0
+            ]
+          },
+          "market_cap": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "marketable_securities_current": {
+            "unit": "USD",
+            "values": [
+              26000000000.0,
+              35230000000.0
+            ]
+          },
+          "marketable_securities_noncurrent": {
+            "unit": "USD",
+            "values": [
+              77720000000.0,
+              null
+            ],
+            "null_reasons": [
+              null,
+              "MISSING_TAG"
+            ]
+          },
+          "mezzanine_equity": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "nci_income": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "net_debt": {
+            "unit": "USD",
+            "values": [
+              -33760000000.0,
+              41480000000.0
+            ],
+            "derived": true
+          },
+          "net_income": {
+            "unit": "USD",
+            "values": [
+              112010000000.0,
+              93700000000.0
+            ]
+          },
+          "net_interest_income": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "nonredeemable_nci": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "nopat": {
+            "unit": "USD",
+            "values": [
+              112280045957.95978,
+              null
+            ],
+            "derived": true
+          },
+          "notes_payable_current": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "notes_payable_noncurrent": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "operating_cash_flow": {
+            "unit": "USD",
+            "values": [
+              111480000000.0,
+              118300000000.0
+            ]
+          },
+          "operating_income": {
+            "unit": "USD",
+            "values": [
+              133050000000.00002,
+              123200000000.0
+            ]
+          },
+          "operating_lease_liabilities": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "other_comprehensive_income": {
+            "unit": "USD",
+            "values": [
+              -1230000000.0,
+              -800000000.0
+            ]
+          },
+          "other_income_loss": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "payments_for_ppe": {
+            "unit": "USD",
+            "values": [
+              12710000000.0,
+              9450000000.0
+            ]
+          },
+          "preferred_dividends": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "preferred_equity": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "pretax_income": {
+            "unit": "USD",
+            "values": [
+              132729999999.99998,
+              109800000000.0
+            ]
+          },
+          "redeemable_nci": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "regulatory_assets": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "regulatory_liabilities": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "research_and_development_expense": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "restructuring_charges": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "retained_earnings": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "revenue": {
+            "unit": "USD",
+            "values": [
+              416160000000.0,
+              391000000000.0
+            ]
+          },
+          "segment_operating_income": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "segment_revenue": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "selling_general_and_admin_expense": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "share_based_compensation": {
+            "unit": "USD",
+            "values": [
+              11000000000.0,
+              10400000000.0
+            ]
+          },
+          "share_repurchases": {
+            "unit": "USD",
+            "values": [
+              90000000000.0,
+              95000000000.0
+            ]
+          },
+          "short_term_borrowings": {
+            "unit": "USD",
+            "values": [
+              1000000000.0,
+              10000000000.0
+            ]
+          },
+          "stockholders_equity": {
+            "unit": "USD",
+            "values": [
+              73730000000.0,
+              56950000000.0
+            ]
+          },
+          "total_assets": {
+            "unit": "USD",
+            "values": [
+              359240000000.0,
+              364980000000.0
+            ]
+          },
+          "total_comprehensive_income": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "total_debt": {
+            "unit": "USD",
+            "values": [
+              99900000000.0,
+              106650000000.0
+            ],
+            "derived": true
+          },
+          "total_interest_income": {
+            "unit": "USD",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "total_liabilities": {
+            "unit": "USD",
+            "values": [
+              285510000000.0,
+              308030000000.0
+            ]
+          }
+        }
+      },
+      "growth": [],
+      "latest_quarter": {
+        "available": false,
+        "reason": "no 10-Q data available",
+        "period_end": null,
+        "months_ytd": null,
+        "prior_year_end": null,
+        "annual_period_end": null,
+        "newer_than_annual": false,
+        "flow": [],
+        "eps": null,
+        "balance": [],
+        "net_debt": null,
+        "ttm": [],
+        "ttm_basis": null,
+        "ttm_ratios": {},
+        "prior_base_distorted": null
+      },
+      "one_time_items": null,
+      "filing_notes": {
+        "segments": null,
+        "debt_maturity": null,
+        "potential_dilution": null,
+        "narrative_flags": null
+      },
+      "methodology": "XBRL facts from SEC EDGAR filings, resolved through ordered tag chains with label fallback; every value carries unit, provenance and null reason; the TTM span and the standalone quarter are derived by consecutive-10-Q differencing"
+    },
+    {
+      "id": 5,
+      "method": "ratio analysis (profitability, liquidity, solvency, cash flow, returns)",
+      "annual_series": {
+        "labels": [
+          "FY2025",
+          "FY2024"
+        ],
+        "ends": [
+          "2025-09-30",
+          "2024-09-30"
+        ],
+        "metrics": {
+          "accruals_ratio": {
+            "unit": "ratio",
+            "values": [
+              0.0014636436441965149,
+              null
+            ],
+            "null_reasons": [
+              null,
+              "MISSING_PRIOR_PERIOD"
+            ],
+            "derived": true
+          },
+          "asset_turnover": {
+            "unit": "ratio",
+            "values": [
+              1.1492640357902295,
+              null
+            ],
+            "derived": true
+          },
+          "book_value_per_share": {
+            "unit": "USD/share",
+            "values": [
+              4.915333333333334,
+              3.698051948051948
+            ],
+            "derived": true
+          },
+          "capex_to_revenue": {
+            "unit": "ratio",
+            "values": [
+              0.030541138023836987,
+              0.024168797953964195
+            ],
+            "derived": true
+          },
+          "cash_conversion_cycle": {
+            "unit": "days",
+            "values": [
+              -78.262961232669,
+              -84.20437591226899
+            ],
+            "derived": true
+          },
+          "cash_ratio": {
+            "unit": "ratio",
+            "values": [
+              0.7205776173285199,
+              0.3684016242155777
+            ],
+            "derived": true
+          },
+          "current_ratio": {
+            "unit": "ratio",
+            "values": [
+              2.0151624548736464,
+              1.8823674172511382
+            ],
+            "derived": true
+          },
+          "days_inventory_outstanding": {
+            "unit": "days",
+            "values": [
+              11.627247338104382,
+              12.666983598763965
+            ],
+            "derived": true
+          },
+          "days_payables_outstanding": {
+            "unit": "days",
+            "values": [
+              108.30860534124628,
+              119.55550273353934
+            ],
+            "derived": true
+          },
+          "days_sales_outstanding": {
+            "unit": "days",
+            "values": [
+              18.418396770472896,
+              22.684143222506393
+            ],
+            "derived": true
+          },
+          "debt_to_assets": {
+            "unit": "ratio",
+            "values": [
+              0.2780870727090524,
+              0.2922077922077922
+            ],
+            "derived": true
+          },
+          "debt_to_equity": {
+            "unit": "ratio",
+            "values": [
+              1.354943713549437,
+              1.8726953467954346
+            ],
+            "derived": true
+          },
+          "dupont_3_step": {
+            "unit": "ratio",
+            "values": [
+              1.7142638506274872,
+              null
+            ],
+            "null_reasons": [
+              null,
+              "MISSING_PRIOR_PERIOD"
+            ],
+            "derived": true
+          },
+          "dupont_5_step": {
+            "unit": "ratio",
+            "values": [
+              1.714263850627487,
+              null
+            ],
+            "null_reasons": [
+              null,
+              "MISSING_PRIOR_PERIOD"
+            ],
+            "derived": true
+          },
+          "ebitda_margin": {
+            "unit": "percent",
+            "values": [
+              0.34782295271049596,
+              0.34437340153452684
+            ],
+            "derived": true
+          },
+          "effective_tax_rate": {
+            "unit": "percent",
+            "values": [
+              0.15610638137572516,
+              0.14754098360655737
+            ],
+            "derived": true
+          },
+          "eps_growth_decomposition": {
+            "unit": "percent",
+            "values": [
+              0.22728850942725012,
+              null
+            ],
+            "derived": true
+          },
+          "equity_base_depressed": {
+            "unit": "ratio",
+            "values": [
+              1.0,
+              null
+            ],
+            "null_reasons": [
+              null,
+              "MISSING_PRIOR_PERIOD"
+            ],
+            "derived": true
+          },
+          "equity_multiplier": {
+            "unit": "ratio",
+            "values": [
+              5.541934496479951,
+              null
+            ],
+            "null_reasons": [
+              null,
+              "MISSING_PRIOR_PERIOD"
+            ],
+            "derived": true
+          },
+          "fcf_conversion": {
+            "unit": "ratio",
+            "values": [
+              0.8859885181198421,
+              0.9201183431952663
+            ],
+            "derived": true
+          },
+          "fcf_margin": {
+            "unit": "percent",
+            "values": [
+              0.23733660130718953,
+              0.2783887468030691
+            ],
+            "derived": true
+          },
+          "gross_margin": {
+            "unit": "percent",
+            "values": [
+              0.4493464052287582,
+              0.4620204603580563
+            ],
+            "derived": true
+          },
+          "interest_coverage": {
+            "unit": "ratio",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "MISSING_TAG",
+              "MISSING_TAG"
+            ]
+          },
+          "liabilities_to_assets": {
+            "unit": "ratio",
+            "values": [
+              0.7947611624540697,
+              0.8439640528248123
+            ],
+            "derived": true
+          },
+          "net_debt_to_ebitda": {
+            "unit": "ratio",
+            "values": [
+              -0.23322970639032814,
+              0.3080579279613814
+            ],
+            "derived": true
+          },
+          "net_income_growth": {
+            "unit": "percent",
+            "values": [
+              0.19541088580576305,
+              null
+            ],
+            "derived": true
+          },
+          "net_margin": {
+            "unit": "percent",
+            "values": [
+              0.2691512879661669,
+              0.23964194373401534
+            ],
+            "derived": true
+          },
+          "operating_cash_flow_to_net_income": {
+            "unit": "ratio",
+            "values": [
+              0.9952682796178912,
+              1.262540021344717
+            ],
+            "derived": true
+          },
+          "operating_margin": {
+            "unit": "percent",
+            "values": [
+              0.3197087658592849,
+              0.31508951406649616
+            ],
+            "derived": true
+          },
+          "quick_ratio": {
+            "unit": "ratio",
+            "values": [
+              1.8517448856799037,
+              1.1008982404331242
+            ],
+            "derived": true
+          },
+          "roa": {
+            "unit": "percent",
+            "values": [
+              0.30932589544613515,
+              null
+            ],
+            "null_reasons": [
+              null,
+              "MISSING_PRIOR_PERIOD"
+            ],
+            "derived": true
+          },
+          "roe": {
+            "unit": "percent",
+            "values": [
+              1.714263850627487,
+              null
+            ],
+            "null_reasons": [
+              null,
+              "MISSING_PRIOR_PERIOD"
+            ],
+            "derived": true
+          },
+          "roic": {
+            "unit": "percent",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "DISTORTED_DENOMINATOR",
+              "MISSING_PRIOR_PERIOD"
+            ]
+          },
+          "roic_gross": {
+            "unit": "percent",
+            "values": [
+              0.6658959520680828,
+              null
+            ],
+            "null_reasons": [
+              null,
+              "MISSING_PRIOR_PERIOD"
+            ],
+            "derived": true
+          },
+          "roic_net": {
+            "unit": "percent",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "DISTORTED_DENOMINATOR",
+              "MISSING_PRIOR_PERIOD"
+            ]
+          },
+          "sbc_to_opex": {
+            "unit": "percent",
+            "values": [
+              0.2038924930491196,
+              0.18102697998259357
+            ],
+            "derived": true
+          },
+          "sbc_to_revenue": {
+            "unit": "percent",
+            "values": [
+              0.0264321414840446,
+              0.02659846547314578
+            ],
+            "derived": true
+          },
+          "share_count_effect": {
+            "unit": "percent",
+            "values": [
+              0.026666666666666616,
+              null
+            ],
+            "derived": true
+          },
+          "short_term_debt_share": {
+            "unit": "percent",
+            "values": [
+              0.11011011011011011,
+              0.19596812001875294
+            ],
+            "derived": true
+          },
+          "total_shareholder_yield": {
+            "unit": "percent",
+            "values": [
+              null,
+              null
+            ],
+            "null_reasons": [
+              "NOT_APPLICABLE",
+              "NOT_APPLICABLE"
+            ]
+          }
+        }
+      },
+      "ratios_latest_annual": [],
+      "ratio_benchmarks_fixed_thresholds": [],
+      "peer_relative_benchmarks": null,
+      "peer_comparison": null,
+      "equity_base_depressed": {
+        "target": true,
+        "peers": {}
+      },
+      "ttm_ratios": {},
+      "methodology": "ratios computed from the typed series; margins/returns stored as fractions; returns use average balances where a prior period exists; peer percentiles suppressed below 5 populated peers"
+    },
+    {
+      "id": 6,
+      "method": "insider (Form 4) and institutional (13F) activity",
+      "insider": {
+        "summary": {
+          "total_filings": 10,
+          "net_shares_traded": -30000,
+          "net_value_traded": -6000000,
+          "total_purchases": 2,
+          "total_sales": 2,
+          "total_shares_purchased": 10000,
+          "total_shares_sold": 40000,
+          "unique_insiders": 4,
+          "primary_activity": "Net Selling",
+          "signal": "BEARISH",
+          "signal_basis": "discretionary_only; trailing_24m_primary",
+          "scope": "trailing_8q",
+          "ttm_window": "2025Q1..2026Q4",
+          "eligible": true,
+          "reason": null,
+          "materiality_note": null,
+          "suppression_reason": null,
+          "sign_consistent": true,
+          "quarterly_consistent": true,
+          "sales_10b5_1_count": 1,
+          "shares_sold_10b5_1": 20000,
+          "value_sold_10b5_1": 4000000,
+          "sales_pct_of_holdings": 0.25,
+          "has_10b5_1_plans": true,
+          "compensation_events": {
+            "count": 2,
+            "grants_A": 1,
+            "exercises_M": 1,
+            "exercise_sell_pairs": 1
+          },
+          "non_discretionary_events": {
+            "count": 4,
+            "grants_A": 1,
+            "exercises_M": 1,
+            "tax_withholding_F": 1,
+            "gifts_G": 1,
+            "conversions_C": 0,
+            "dispositions_D": 0
+          },
+          "mechanical_exercise_sell": {
+            "count": 1,
+            "shares": 8000,
+            "value_usd": 1600000
+          },
+          "grant_sell_pairs": {
+            "count": 0,
+            "shares": 0,
+            "value_usd": 0,
+            "owners": 0
+          },
+          "quarterly_open_market": [
+            {
+              "calendar_quarter": "2026Q2",
+              "purchases": 1,
+              "sales": 1,
+              "sales_10b5_1": 1,
+              "shares_sold_10b5_1": 20000,
+              "net_shares": -15000,
+              "net_value_usd": -3000000
+            },
+            {
+              "calendar_quarter": "2026Q3",
+              "purchases": 1,
+              "sales": 1,
+              "sales_10b5_1": 0,
+              "shares_sold_10b5_1": 0,
+              "net_shares": -15000,
+              "net_value_usd": -3000000
+            }
+          ],
+          "trailing_4q": {
+            "quarters": "2025Q4..2026Q3",
+            "net_shares": -30000,
+            "net_value_usd": -6000000
+          },
+          "full_window": {
+            "transactions": 4,
+            "purchases": 2,
+            "sales": 2,
+            "shares_purchased": 10000,
+            "shares_sold": 40000,
+            "net_shares": -30000,
+            "net_value_usd": -6000000,
+            "quarterly": [],
+            "first_transaction_date": "2026-05-01",
+            "last_transaction_date": "2026-07-15"
+          },
+          "latest_discretionary_date": "2026-07-15",
+          "owner_buckets": {},
+          "cross_owner_duplicates": [],
+          "foreign_issuer_filings_excluded": 0,
+          "summary_consistency": {
+            "consistent": true,
+            "expected": {},
+            "mismatches": {}
+          },
+          "recent_activity": []
+        },
+        "window": {
+          "transactions_in_frame": 10,
+          "first_date": "2026-04-01T00:00:00",
+          "last_date": "2026-08-01T00:00:00"
+        },
+        "open_market_trades": [
+          {
+            "transaction_date": "2026-08-01T00:00:00",
+            "filing_date": "2026-08-01T00:00:00",
+            "owner": "Carol Officer",
+            "position": null,
+            "tx_code": "S",
+            "shares": 8000,
+            "price": 200.0,
+            "value": 1600000.0,
+            "is_10b5_1": false
+          },
+          {
+            "transaction_date": "2026-07-15T00:00:00",
+            "filing_date": "2026-07-15T00:00:00",
+            "owner": "Bob Director",
+            "position": null,
+            "tx_code": "P",
+            "shares": 5000,
+            "price": 200.0,
+            "value": 1000000.0,
+            "is_10b5_1": false
+          },
+          {
+            "transaction_date": "2026-06-10T00:00:00",
+            "filing_date": "2026-06-10T00:00:00",
+            "owner": "Carol Officer",
+            "position": null,
+            "tx_code": "S",
+            "shares": 20000,
+            "price": 200.0,
+            "value": 4000000.0,
+            "is_10b5_1": true
+          },
+          {
+            "transaction_date": "2026-06-02T00:00:00",
+            "filing_date": "2026-06-02T00:00:00",
+            "owner": "Alice Officer",
+            "position": null,
+            "tx_code": "P",
+            "shares": 5000,
+            "price": 200.0,
+            "value": 1000000.0,
+            "is_10b5_1": false
+          },
+          {
+            "transaction_date": "2026-05-01T00:00:00",
+            "filing_date": "2026-05-01T00:00:00",
+            "owner": "Dan Officer",
+            "position": null,
+            "tx_code": "S",
+            "shares": 40000,
+            "price": 200.0,
+            "value": 8000000.0,
+            "is_10b5_1": false
+          },
+          {
+            "transaction_date": "2026-05-01T00:00:00",
+            "filing_date": "2026-05-01T00:00:00",
+            "owner": "Dan Officer",
+            "position": null,
+            "tx_code": "S",
+            "shares": 30000,
+            "price": 200.0,
+            "value": 6000000.0,
+            "is_10b5_1": false
+          }
+        ],
+        "open_market_trades_scope": "last 24 months, newest first (max 25)"
+      },
+      "institutional": {
+        "usable": true,
+        "unique_managers_found": 25,
+        "required_for_representative_sample": 20,
+        "expected_managers": 30,
+        "coverage_quality": 0.8333333333333334,
+        "gate_basis": "absolute_floor",
+        "anchor_period": "2026Q2",
+        "provisional_periods": [
+          "2026Q3"
+        ],
+        "latest_period_covered": "2026Q2",
+        "action_counts": {
+          "INCREASED": 1
+        },
+        "fetch_diagnostics": {},
+        "flow_sampling": {},
+        "flow_caveat": null,
+        "managers": [
+          {
+            "manager_name": "Manager 0",
+            "manager_cik": "100000",
+            "action": "INCREASED",
+            "current_shares": 12400.0,
+            "previous_shares": 11900.0,
+            "shares_change": 500.0,
+            "current_value": 3100000.0,
+            "previous_value": 2975000.0,
+            "value_change": 125000.0,
+            "current_period": "2026-06-30T00:00:00",
+            "previous_period": "2026-03-31T00:00:00"
+          }
+        ],
+        "top_holders": [
+          {
+            "manager_name": "Manager 0",
+            "shares": 12400.0,
+            "value_usd": 3100000.0
+          }
+        ]
+      },
+      "methodology": "SEC Form 4 and 13F filings; the open-market signal counts transaction codes P and S only (grants/exercises/withholding reported separately). The Form 4 headline is the rolling 8-calendar-quarter (24-month) window; trailing_4q is a 4-quarter sub-metric and full_window is the longer context. NO_DISCRETIONARY_ACTIVITY is an informative absence (compensation/10b5-1 only, or no recent discretionary trades), NOT a data gap; INSUFFICIENT_DATA is a real gap. 13F flow is coverage-gated"
+    }
+  ],
+  "alerts": [],
+  "validation_flags": [
+    {
+      "id": "V-equity-base-depressed",
+      "severity": "low",
+      "field": "modules[1].equity_base_depressed",
+      "issue": "equity base depressed for: GOLD — ROE / Debt-to-Equity / Equity-Multiplier peer rows are masked",
+      "llm_guidance": "skip those peer rows; equity-depressed ROE is not a health signal"
+    }
+  ],
+  "common_limitations": [
+    "no segment data",
+    "no debt maturity ladder",
+    "no 10-Q update newer than the annual series",
+    "no market price, valuation or forward estimates in this module"
+  ]
+}

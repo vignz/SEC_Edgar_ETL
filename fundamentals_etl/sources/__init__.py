@@ -1,0 +1,1 @@
+"""SEC source adapters and the shared ingest primitives."""
