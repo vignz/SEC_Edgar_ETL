@@ -16,7 +16,12 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
+from .config import SETTINGS
 from .schemas import BRONZE_SCHEMAS, Column, columns, to_spark_schema
+
+# FSNDS txt.tsv holds rendered note text blocks that routinely exceed the csv
+# module's 128 KiB default (``field larger than field limit (131072)``).
+csv.field_size_limit(2**31 - 1)
 
 Row = Dict[str, Any]
 
@@ -517,6 +522,29 @@ def iter_submissions(
                 }, manifest_id)
 
 
+def resolve_bronze_table(table: str) -> Tuple[str, str]:
+    """Map ``[catalog.]bronze.table`` to (Delta name, schema-registry key).
+
+    Callers use both forms: the bulk sources pass the fully qualified
+    ``sec.bronze.*`` name, while the ZIP table maps use two-part
+    ``bronze.*``. The schema registry is always catalog-free, and Delta
+    writes must always carry the catalog so they cannot land in the
+    default catalog.
+    """
+    parts = table.split(".")
+    if len(parts) == 2:
+        key = table
+        delta_table = f"{SETTINGS.catalog}.{table}"
+    elif len(parts) == 3:
+        key = ".".join(parts[1:])
+        delta_table = table
+    else:
+        raise KeyError(f"unknown bronze table: {table}")
+    if key not in BRONZE_SCHEMAS:
+        raise KeyError(f"unknown bronze table: {table}")
+    return delta_table, key
+
+
 def write_bronze(
     spark,
     table: str,
@@ -526,9 +554,8 @@ def write_bronze(
     batch_size: int = 50_000,
 ) -> int:
     """Write rows to a Delta table with the explicit schema, in batches."""
-    if table not in BRONZE_SCHEMAS:
-        raise KeyError(f"unknown bronze table: {table}")
-    schema = to_spark_schema(table)
+    delta_table, schema_key = resolve_bronze_table(table)
+    schema = to_spark_schema(schema_key)
     batch: List[Row] = []
     written = 0
 
@@ -537,7 +564,7 @@ def write_bronze(
         if not batch:
             return
         df = spark.createDataFrame(batch, schema=schema)
-        df.write.mode(mode).saveAsTable(table)
+        df.write.mode(mode).saveAsTable(delta_table)
         written += len(batch)
         batch = []
 

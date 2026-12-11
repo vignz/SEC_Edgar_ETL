@@ -3,7 +3,10 @@ import zipfile
 from datetime import date
 from pathlib import Path
 
+import pytest
+
 from fundamentals_etl import bronze
+from fundamentals_etl.config import SETTINGS
 from fundamentals_etl.schemas import BRONZE_SCHEMAS, columns
 
 
@@ -367,3 +370,18 @@ def test_schema_columns_match_rows():
         assert cols, table
         assert cols[-1].name == "manifest_id", table
         assert len({c.name for c in cols}) == len(cols), table
+
+
+def test_resolve_bronze_table_accepts_qualified_and_two_part_names():
+    delta, key = bronze.resolve_bronze_table(f"{SETTINGS.catalog}.bronze.cf_fact")
+    assert delta == f"{SETTINGS.catalog}.bronze.cf_fact"
+    assert key == "bronze.cf_fact"
+
+    delta, key = bronze.resolve_bronze_table("bronze.fsds_num")
+    assert delta == f"{SETTINGS.catalog}.bronze.fsds_num"
+    assert key == "bronze.fsds_num"
+
+
+def test_resolve_bronze_table_rejects_unknown_table():
+    with pytest.raises(KeyError, match="unknown bronze table"):
+        bronze.resolve_bronze_table(f"{SETTINGS.catalog}.bronze.nope")
