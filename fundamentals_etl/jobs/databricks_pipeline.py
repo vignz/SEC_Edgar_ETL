@@ -15,7 +15,7 @@ import argparse
 import os
 import re
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
@@ -41,11 +41,56 @@ def _rows(df, limit: Optional[int] = None) -> List[Dict[str, Any]]:
     return [r.asDict(recursive=True) for r in selected.collect()]
 
 
+def _schema_from_rows(rows: List[Dict[str, Any]]):
+    """Fallback schema for a table that does not exist yet.
+
+    Spark Connect cannot infer a type when every value of a column is None
+    (CANNOT_DETERMINE_TYPE), which happens for e.g. ``period_index
+    .superseded_by``. Such columns default to STRING; otherwise the type of
+    the first non-null value is used.
+    """
+    from pyspark.sql import types as T
+
+    py_types = {
+        bool: T.BooleanType(),
+        int: T.LongType(),
+        float: T.DoubleType(),
+        str: T.StringType(),
+        bytes: T.BinaryType(),
+        date: T.DateType(),
+        datetime: T.TimestampType(),
+    }
+    fields = []
+    for name in rows[0]:
+        stype = None
+        for row in rows:
+            value = row.get(name)
+            if value is not None:
+                stype = py_types.get(type(value), T.StringType())
+                break
+        fields.append(T.StructField(name, stype or T.StringType(), True))
+    return T.StructType(fields)
+
+
+_SCHEMA_CACHE: Dict[str, Any] = {}
+
+
+def _write_schema(spark, table: str, rows: List[Dict[str, Any]]):
+    """Prefer the Delta table's registered schema; build one only if absent."""
+    if table not in _SCHEMA_CACHE:
+        try:
+            _SCHEMA_CACHE[table] = spark.table(table).schema
+        except Exception:
+            _SCHEMA_CACHE[table] = _schema_from_rows(rows)
+    return _SCHEMA_CACHE[table]
+
+
 def _write(spark, table: str, rows: Iterable[Dict[str, Any]]) -> int:
     rows = list(rows)
     if not rows:
         return 0
-    spark.createDataFrame(rows).write.mode("append").saveAsTable(table)
+    schema = _write_schema(spark, table, rows)
+    spark.createDataFrame(rows, schema=schema).write.mode("append").saveAsTable(table)
     return len(rows)
 
 
