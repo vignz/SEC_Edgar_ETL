@@ -20,4 +20,9 @@ if str(ROOT) not in sys.path:
 from fundamentals_etl.jobs.databricks_pipeline import main  # noqa: E402
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    # Databricks serverless runs this file inside an IPython kernel, where any
+    # SystemExit (including SystemExit(0)) is reported as a task failure.
+    # Only raise on a non-zero code so success exits cleanly.
+    _code = main()
+    if _code:
+        raise SystemExit(_code)

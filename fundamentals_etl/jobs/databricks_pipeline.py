@@ -307,4 +307,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    # Databricks serverless executes this file through an IPython kernel; any
+    # SystemExit (even SystemExit(0)) is surfaced as a task failure. Raise
+    # only for a non-zero code so a successful run exits cleanly.
+    _code = main()
+    if _code:
+        raise SystemExit(_code)
