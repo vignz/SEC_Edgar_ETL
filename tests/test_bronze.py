@@ -385,3 +385,52 @@ def test_resolve_bronze_table_accepts_qualified_and_two_part_names():
 def test_resolve_bronze_table_rejects_unknown_table():
     with pytest.raises(KeyError, match="unknown bronze table"):
         bronze.resolve_bronze_table(f"{SETTINGS.catalog}.bronze.nope")
+
+
+def test_in_shard_partitions_names_without_overlap():
+    names = [f"companyfacts/CIK{i:010d}.json" for i in range(50)]
+    for count in (1, 2, 5, 8):
+        seen = []
+        for index in range(count):
+            shard = (index, count)
+            hit = [name for name in names if bronze.in_shard(name, shard)]
+            assert all(bronze.in_shard(name, shard) for name in hit)
+            seen.extend(hit)
+        assert sorted(seen) == sorted(names)
+
+
+def test_shard_items_filters_tables():
+    items = bronze.shard_items(bronze._FSDS_TABLES, (0, 4))
+    assert 0 < len(items) <= len(bronze._FSDS_TABLES)
+    assert all(bronze.in_shard(table, (0, 4)) for table, _ in items)
+
+
+def test_companyfacts_shards_partition_members(tmp_path):
+    members = {}
+    for index in range(12):
+        payload = {
+            "cik": index + 1,
+            "entityName": f"C{index}",
+            "facts": {"us-gaap": {"Revenues": {"units": {"USD": [{
+                "start": "2025-01-01", "end": "2025-12-31",
+                "val": float(index + 1), "accn": f"a{index}",
+                "form": "10-K", "filed": "2026-02-01",
+            }]}}}},
+        }
+        members[f"CIK{index + 1:010d}.json"] = json.dumps(payload)
+    path = _zip(tmp_path / "cf.zip", members)
+
+    full = list(bronze.iter_companyfacts(path, "m1"))
+    for count in (2, 5):
+        sharded = []
+        for index in range(count):
+            sharded.extend(bronze.iter_companyfacts(
+                path, "m1", shard=(index, count)))
+        assert sorted(r["accn"] for r in sharded) == sorted(r["accn"] for r in full)
+
+
+def test_is_fsds_name():
+    assert bronze.is_fsds_name("2026q3.zip")
+    assert not bronze.is_fsds_name("2026q3_notes.zip")
+    assert not bronze.is_fsds_name("01jun2026-31aug2026_form13f.zip")
+    assert not bronze.is_fsds_name("2026q3_form345.zip")

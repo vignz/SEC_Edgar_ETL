@@ -21,6 +21,17 @@ variables:
     default: sec
   raw_dir:
     default: /Volumes/sec/bronze/raw
+  bronze_engine:
+    description: raw_bronze_etl engine (spark = distributed, python = streamers)
+    default: spark
+  etl_wheel:
+    description: >
+      Project wheel (fundamentals_etl + tools.Stmt_Analysis) uploaded to a UC
+      Volume so executors can import the kernels for the Arrow phases. Build
+      with `uv build --wheel`, then upload:
+      databricks fs cp dist/sec_edgar_etl-0.1.0-py3-none-any.whl
+      /Volumes/sec/bronze/raw/wheels/sec_edgar_etl-0.1.0-py3-none-any.whl
+    default: /Volumes/sec/bronze/raw/wheels/sec_edgar_etl-0.1.0-py3-none-any.whl
 
 resources:
   jobs:
@@ -38,6 +49,7 @@ resources:
               - pandas>=2.0.0
               - numpy>=1.24.0
               - requests>=2.31.0
+              - "${var.etl_wheel}"
       environment_variables:
         - environment_variables_key: runtime_env
           spec:
@@ -71,6 +83,8 @@ resources:
               - "companyfacts"
               - "--raw-dir"
               - "${var.raw_dir}"
+              - "--engine"
+              - "${var.bronze_engine}"
           
         - task_key: bronze_submissions
           depends_on: [{task_key: ingest}]
@@ -85,6 +99,8 @@ resources:
               - "submissions"
               - "--raw-dir"
               - "${var.raw_dir}"
+              - "--engine"
+              - "${var.bronze_engine}"
           
         - task_key: bronze_fsds
           depends_on: [{task_key: ingest}]
@@ -99,6 +115,8 @@ resources:
               - "fsds"
               - "--raw-dir"
               - "${var.raw_dir}"
+              - "--engine"
+              - "${var.bronze_engine}"
           
         - task_key: bronze_fsnds
           depends_on: [{task_key: ingest}]
@@ -113,6 +131,8 @@ resources:
               - "fsnds"
               - "--raw-dir"
               - "${var.raw_dir}"
+              - "--engine"
+              - "${var.bronze_engine}"
           
         - task_key: bronze_insider
           depends_on: [{task_key: ingest}]
@@ -127,6 +147,8 @@ resources:
               - "insider"
               - "--raw-dir"
               - "${var.raw_dir}"
+              - "--engine"
+              - "${var.bronze_engine}"
           
         - task_key: bronze_f13
           depends_on: [{task_key: ingest}]
@@ -141,7 +163,159 @@ resources:
               - "f13"
               - "--raw-dir"
               - "${var.raw_dir}"
+              - "--engine"
+              - "${var.bronze_engine}"
           
+    # ── 1b. Raw + bronze, sharded Python fallback ─────────────────────
+    # Use this job if the Spark engine is unavailable. Every task runs the
+    # original single-process parsers; companyfacts/submissions are split
+    # into 8 stable member shards. Shards append to the same Delta tables
+    # concurrently; Delta allows append-only concurrency, but a retry after
+    # a partial shard can duplicate rows (same as the single-task path).
+    raw_bronze_python_etl:
+      name: sec-raw-bronze-python-${bundle.target}
+      max_concurrent_runs: 1
+      timeout_seconds: 21600
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "6"
+            dependencies:
+              - duckdb==2.0.1
+              - pandas>=2.0.0
+              - numpy>=1.24.0
+              - requests>=2.31.0
+              - "${var.etl_wheel}"
+      environment_variables:
+        - environment_variables_key: runtime_env
+          spec:
+            variables:
+              SEC_CATALOG: "${var.catalog}"
+              PYTHONPATH: "${workspace.file_path}"
+      tasks:
+        - task_key: ingest
+          environment_key: default
+          environment_variables_key: runtime_env
+          spark_python_task:
+            python_file: run_pipeline.py
+            parameters:
+              - "--stage"
+              - "ingest"
+              - "--dest"
+              - "${var.raw_dir}"
+              - "--manifest"
+              - "${var.raw_dir}/manifest.json"
+
+        - task_key: bronze_companyfacts_shards
+          depends_on: [{task_key: ingest}]
+          for_each_task:
+            inputs: '["0/8","1/8","2/8","3/8","4/8","5/8","6/8","7/8"]'
+            concurrency: 8
+            task:
+              task_key: companyfacts_shard
+              environment_key: default
+              environment_variables_key: runtime_env
+              spark_python_task:
+                python_file: run_pipeline.py
+                parameters:
+                  - "--stage"
+                  - "bronze"
+                  - "--engine"
+                  - "python"
+                  - "--source"
+                  - "companyfacts"
+                  - "--shard"
+                  - "{{input}}"
+                  - "--raw-dir"
+                  - "${var.raw_dir}"
+
+        - task_key: bronze_submissions_shards
+          depends_on: [{task_key: ingest}]
+          for_each_task:
+            inputs: '["0/8","1/8","2/8","3/8","4/8","5/8","6/8","7/8"]'
+            concurrency: 8
+            task:
+              task_key: submissions_shard
+              environment_key: default
+              environment_variables_key: runtime_env
+              spark_python_task:
+                python_file: run_pipeline.py
+                parameters:
+                  - "--stage"
+                  - "bronze"
+                  - "--engine"
+                  - "python"
+                  - "--source"
+                  - "submissions"
+                  - "--shard"
+                  - "{{input}}"
+                  - "--raw-dir"
+                  - "${var.raw_dir}"
+
+        - task_key: bronze_fsds
+          depends_on: [{task_key: ingest}]
+          environment_key: default
+          environment_variables_key: runtime_env
+          spark_python_task:
+            python_file: run_pipeline.py
+            parameters:
+              - "--stage"
+              - "bronze"
+              - "--engine"
+              - "python"
+              - "--source"
+              - "fsds"
+              - "--raw-dir"
+              - "${var.raw_dir}"
+
+        - task_key: bronze_fsnds
+          depends_on: [{task_key: ingest}]
+          environment_key: default
+          environment_variables_key: runtime_env
+          spark_python_task:
+            python_file: run_pipeline.py
+            parameters:
+              - "--stage"
+              - "bronze"
+              - "--engine"
+              - "python"
+              - "--source"
+              - "fsnds"
+              - "--raw-dir"
+              - "${var.raw_dir}"
+
+        - task_key: bronze_insider
+          depends_on: [{task_key: ingest}]
+          environment_key: default
+          environment_variables_key: runtime_env
+          spark_python_task:
+            python_file: run_pipeline.py
+            parameters:
+              - "--stage"
+              - "bronze"
+              - "--engine"
+              - "python"
+              - "--source"
+              - "insider"
+              - "--raw-dir"
+              - "${var.raw_dir}"
+
+        - task_key: bronze_f13
+          depends_on: [{task_key: ingest}]
+          environment_key: default
+          environment_variables_key: runtime_env
+          spark_python_task:
+            python_file: run_pipeline.py
+            parameters:
+              - "--stage"
+              - "bronze"
+              - "--engine"
+              - "python"
+              - "--source"
+              - "f13"
+              - "--raw-dir"
+              - "${var.raw_dir}"
+
     # ── 2. Silver ──────────────────────────────────────────────────────
     silver_etl:
       name: sec-silver-${bundle.target}
@@ -156,6 +330,7 @@ resources:
               - pandas>=2.0.0
               - numpy>=1.24.0
               - requests>=2.31.0
+              - "${var.etl_wheel}"
       environment_variables:
         - environment_variables_key: runtime_env
           spec:
@@ -213,6 +388,7 @@ resources:
               - pandas>=2.0.0
               - numpy>=1.24.0
               - requests>=2.31.0
+              - "${var.etl_wheel}"
       environment_variables:
         - environment_variables_key: runtime_env
           spec:

@@ -138,14 +138,19 @@ def ensure_ops_tables(spark) -> None:
     )
 
 
+def _run_log_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    row = dict(row)
+    row["started"] = _parse_ts(row.get("started"))
+    row["ended"] = _parse_ts(row.get("ended"))
+    row["rows_in"] = int(row.get("rows_in") or 0)
+    row["rows_out"] = int(row.get("rows_out") or 0)
+    return row
+
+
 def _append(spark, table: str, row: Dict[str, Any], json_path: Optional[Path]) -> None:
     if spark is not None:
-        row = dict(row)
-        row["started"] = _parse_ts(row.get("started"))
-        row["ended"] = _parse_ts(row.get("ended"))
-        row["rows_in"] = int(row.get("rows_in") or 0)
-        row["rows_out"] = int(row.get("rows_out") or 0)
-        _create_df(spark, [row], _run_log_schema).write.mode("append").saveAsTable(table)
+        _create_df(spark, [_run_log_row(row)], _run_log_schema).write.mode(
+            "append").saveAsTable(table)
         return
     path = json_path or Path(os.getenv("OPS_JSON_PATH", "data/ops.json"))
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -157,6 +162,43 @@ def _append(spark, table: str, row: Dict[str, Any], json_path: Optional[Path]) -
             existing = []
     existing.append({"table": table, **row})
     path.write_text(json.dumps(existing, indent=2, default=str), encoding="utf-8")
+
+
+class RunLog:
+    """Run-scoped run_log buffer (plan Phase 2 / M10).
+
+    Stages add their row here; ``flush`` writes all rows in ONE Delta commit (or
+    one JSON write outside Databricks) instead of one commit per stage. Same rows,
+    fewer commits. Flush in a ``finally`` so a failed stage still logs.
+    """
+
+    def __init__(self) -> None:
+        self.rows: List[Dict[str, Any]] = []
+
+    def add(self, row: Dict[str, Any]) -> None:
+        self.rows.append(row)
+
+    def flush(self, spark=None, json_path: Optional[Path] = None) -> int:
+        if not self.rows:
+            return 0
+        n = len(self.rows)
+        if spark is not None:
+            normalized = [_run_log_row(r) for r in self.rows]
+            _create_df(spark, normalized, _run_log_schema).write.mode(
+                "append").saveAsTable(RUN_LOG_TABLE)
+        else:
+            path = json_path or Path(os.getenv("OPS_JSON_PATH", "data/ops.json"))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            existing: List[Dict[str, Any]] = []
+            if path.exists():
+                try:
+                    existing = json.loads(path.read_text(encoding="utf-8"))
+                except json.JSONDecodeError:
+                    existing = []
+            existing.extend({"table": RUN_LOG_TABLE, **r} for r in self.rows)
+            path.write_text(json.dumps(existing, indent=2, default=str), encoding="utf-8")
+        self.rows = []
+        return n
 
 
 @dataclass
@@ -176,8 +218,13 @@ def stage(
     spark=None,
     manifest_id: Optional[str] = None,
     json_path: Optional[Path] = None,
+    run_log=None,
 ):
-    """Context manager that records one ops.run_log row."""
+    """Context manager that records one ops.run_log row.
+
+    With ``run_log`` (a RunLog buffer) the row is buffered for a single
+    end-of-run flush; without it, the row is appended immediately (unchanged).
+    """
     started = _utcnow()
     result = StageResult()
     try:
@@ -199,7 +246,10 @@ def stage(
             "manifest_id": manifest_id,
             "error": result.error,
         }
-        _append(spark, RUN_LOG_TABLE, row, json_path)
+        if run_log is not None:
+            run_log.add(row)
+        else:
+            _append(spark, RUN_LOG_TABLE, row, json_path)
 
 
 def write_manifest(entries: Iterable[Dict[str, Any]], *, spark=None,

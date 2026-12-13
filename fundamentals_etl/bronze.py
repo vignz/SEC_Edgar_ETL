@@ -8,10 +8,13 @@ column types, and companyfacts/submissions are mapped field by field.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import math
+import re
 import zipfile
+import zlib
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
@@ -24,6 +27,26 @@ from .schemas import BRONZE_SCHEMAS, Column, columns, to_spark_schema
 csv.field_size_limit(2**31 - 1)
 
 Row = Dict[str, Any]
+Shard = Optional[Tuple[int, int]]  # (index, count)
+
+
+def is_fsds_name(name: str) -> bool:
+    """True for an FSDS ``YYYYqN.zip`` file name."""
+    return bool(re.fullmatch(r"\d{4}q[1-4]\.zip", name.lower()))
+
+
+def in_shard(name: str, shard: Shard) -> bool:
+    """Stable member/table shard test used by ``--shard I/N``."""
+    if not shard:
+        return True
+    index, count = shard
+    return zlib.crc32(name.encode("utf-8")) % count == index
+
+
+def shard_items(mapping: Dict[str, str], shard: Shard = None):
+    """Mapping items whose table name falls in ``shard``."""
+    return [(table, member) for table, member in mapping.items()
+            if in_shard(table, shard)]
 
 _FSDS_TABLES = {
     "bronze.fsds_sub": "sub.txt",
@@ -362,28 +385,37 @@ def _iter_grouped(
     mapping: Dict[str, str],
     column_maps: Optional[Dict[str, Dict[str, str]]] = None,
     min_date: Optional[date] = None,
+    shard: Shard = None,
 ) -> Iterator[Tuple[str, Row]]:
     maps = column_maps or {}
-    for table, member in mapping.items():
+    for table, member in shard_items(mapping, shard):
         for row in _iter_tsv(path, member, table, manifest_id,
                              maps.get(table), min_date):
             yield table, row
 
 
-def iter_fsds(path: Path, manifest_id: str, *, min_date: Optional[date] = None):
-    return _iter_grouped(path, manifest_id, _FSDS_TABLES, min_date=min_date)
+def iter_fsds(path: Path, manifest_id: str, *, min_date: Optional[date] = None,
+              shard: Shard = None):
+    return _iter_grouped(path, manifest_id, _FSDS_TABLES, min_date=min_date,
+                         shard=shard)
 
 
-def iter_fsnds(path: Path, manifest_id: str, *, min_date: Optional[date] = None):
-    return _iter_grouped(path, manifest_id, _FSNDS_TABLES, min_date=min_date)
+def iter_fsnds(path: Path, manifest_id: str, *, min_date: Optional[date] = None,
+               shard: Shard = None):
+    return _iter_grouped(path, manifest_id, _FSNDS_TABLES, min_date=min_date,
+                         shard=shard)
 
 
-def iter_insider(path: Path, manifest_id: str, *, min_date: Optional[date] = None):
-    return _iter_grouped(path, manifest_id, _INSIDER_TABLES, _INSIDER_MAPS, min_date)
+def iter_insider(path: Path, manifest_id: str, *, min_date: Optional[date] = None,
+                 shard: Shard = None):
+    return _iter_grouped(path, manifest_id, _INSIDER_TABLES, _INSIDER_MAPS,
+                         min_date, shard)
 
 
-def iter_f13(path: Path, manifest_id: str, *, min_date: Optional[date] = None):
-    return _iter_grouped(path, manifest_id, _F13_TABLES, _F13_MAPS, min_date)
+def iter_f13(path: Path, manifest_id: str, *, min_date: Optional[date] = None,
+             shard: Shard = None):
+    return _iter_grouped(path, manifest_id, _F13_TABLES, _F13_MAPS, min_date,
+                         shard)
 
 
 def _cik_from_name(name: str) -> Optional[int]:
@@ -396,15 +428,19 @@ def iter_companyfacts(
     manifest_id: str,
     *,
     min_end_date: Optional[date] = None,
+    shard: Shard = None,
 ) -> Iterator[Row]:
     """Stream companyfacts JSON members into bronze.cf_fact rows.
 
-    ``min_end_date`` applies the 6-year (or configurable) cutoff.
+    ``min_end_date`` applies the 6-year (or configurable) cutoff; ``shard``
+    selects a stable subset of members for the ``--shard I/N`` fan-out.
     """
     table = "bronze.cf_fact"
     with zipfile.ZipFile(path) as zf:
         for info in zf.infolist():
             if not info.filename.lower().endswith(".json"):
+                continue
+            if not in_shard(info.filename, shard):
                 continue
             try:
                 data = json.loads(zf.read(info))
@@ -461,15 +497,19 @@ def iter_submissions(
     manifest_id: str,
     *,
     min_filing_date: Optional[date] = None,
+    shard: Shard = None,
 ) -> Iterator[Tuple[str, Row]]:
     """Stream submissions JSON members into submissions + filing rows.
 
     ``min_filing_date`` trims the filings.recent parallel arrays to the
-    requested window (6 years by default in the pipeline).
+    requested window (6 years by default in the pipeline); ``shard`` selects
+    a stable subset of members for the ``--shard I/N`` fan-out.
     """
     with zipfile.ZipFile(path) as zf:
         for info in zf.infolist():
             if not info.filename.lower().endswith(".json"):
+                continue
+            if not in_shard(info.filename, shard):
                 continue
             try:
                 data = json.loads(zf.read(info))
@@ -553,7 +593,12 @@ def write_bronze(
     mode: str = "append",
     batch_size: int = 50_000,
 ) -> int:
-    """Write rows to a Delta table with the explicit schema, in batches."""
+    """Write rows to a Delta table with the explicit schema, in batches.
+
+    batch_size lowered from 250k to 50k (plan H5): bounds driver RAM per
+    createDataFrame batch. Output rows are identical; only commit granularity
+    changes.
+    """
     delta_table, schema_key = resolve_bronze_table(table)
     schema = to_spark_schema(schema_key)
     batch: List[Row] = []
@@ -574,3 +619,86 @@ def write_bronze(
             flush()
     flush()
     return written
+
+
+def write_bronze_grouped(
+    spark,
+    table_rows: Iterable[Tuple[str, Row]],
+    *,
+    mode: str = "append",
+    batch_size: int = 50_000,
+) -> int:
+    """Single-pass writer for grouped (table, row) streams (plan 1.1 / H5).
+
+    Replaces parsing submissions.zip twice (once per output table). Buffers per
+    table and flushes at batch_size, so memory is bounded by
+    n_tables * batch_size rows. Per-table row order and content are identical to
+    calling write_bronze once per table over the same generator.
+    """
+    schemas: Dict[str, Any] = {}
+    delta_names: Dict[str, str] = {}
+    batches: Dict[str, List[Row]] = {}
+    written = 0
+
+    def flush(table: str) -> int:
+        batch = batches.get(table)
+        if not batch:
+            return 0
+        if table not in delta_names:
+            delta_names[table], key = resolve_bronze_table(table)
+            schemas[table] = to_spark_schema(key)
+        df = spark.createDataFrame(batch, schema=schemas[table])
+        df.write.mode(mode).saveAsTable(delta_names[table])
+        n = len(batch)
+        batches[table] = []
+        return n
+
+    for table, row in table_rows:
+        batches.setdefault(table, []).append(row)
+        if len(batches[table]) >= batch_size:
+            written += flush(table)
+    for table in list(batches):
+        written += flush(table)
+    return written
+
+
+# ---------------------------------------------------------------------------
+# Idempotency gate (plan 1.4 / H6, declared fix B2)
+# ---------------------------------------------------------------------------
+# A per-archive parse marker keyed by the archive's size+mtime AND the parse
+# parameters (source, engine, cutoff, manifest_id, shard, limit_files,
+# repack_parts). An unchanged archive with identical parameters is not
+# re-parsed/re-written, so a second run writes 0 rows. Changing the archive or
+# any parameter changes the fingerprint and forces a re-parse. This restores
+# the SPEC S0 idempotency acceptance at the parse layer (the repack/extract
+# markers only skipped re-extraction, not re-writing).
+
+
+def archive_stamp(path: Path) -> Dict[str, int]:
+    stat = path.stat()
+    return {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+
+
+def parse_fingerprint(path: Path, **params: Any) -> str:
+    payload = {**archive_stamp(path), "params": params}
+    blob = json.dumps(payload, sort_keys=True, default=str, separators=(",", ":"))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+
+
+def parse_marker_path(marker_dir: Path, path: Path, fingerprint: str) -> Path:
+    return Path(marker_dir) / f".parsed-{path.name}-{fingerprint}.json"
+
+
+def already_parsed(marker_dir: Path, path: Path, **params: Any) -> bool:
+    return parse_marker_path(marker_dir, path, parse_fingerprint(path, **params)).exists()
+
+
+def mark_parsed(marker_dir: Path, path: Path, rows: int, **params: Any) -> Path:
+    fingerprint = parse_fingerprint(path, **params)
+    marker = parse_marker_path(marker_dir, path, fingerprint)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps({
+        "archive": path.name, "fingerprint": fingerprint,
+        "rows": rows, "params": params,
+    }, default=str, separators=(",", ":")), encoding="utf-8")
+    return marker

@@ -74,6 +74,50 @@ def check_motherduck(timeout: float = 30.0) -> Dict[str, Any]:
         return {"ok": False, "reason": str(exc)}
 
 
+def _import_ok(name: str) -> bool:
+    import importlib.util
+
+    return importlib.util.find_spec(name) is not None
+
+
+def check_databricks(spark: Any, import_check: Any = None) -> Dict[str, Any]:
+    """P0 workspace gate: catalog creation, serverless libraries, Spark conf.
+
+    Runs only with a live SparkSession (in Databricks). ``import_check`` is
+    injectable for offline tests. Daily quota is not probeable directly; it must
+    be observed from ``ops.run_log`` after a representative parse (SPEC P0).
+    """
+    check = import_check or _import_ok
+    out: Dict[str, Any] = {"spark_version": getattr(spark, "version", None)}
+
+    catalog = os.getenv("SEC_CATALOG", "sec")
+    try:
+        spark.sql(f"CREATE CATALOG IF NOT EXISTS {catalog}")
+        spark.sql(f"USE CATALOG {catalog}")
+        out["catalog"] = {"ok": True, "name": catalog}
+    except Exception as exc:
+        out["catalog"] = {"ok": False, "name": catalog, "reason": str(exc)}
+
+    libs = ["pandas", "numpy", "pyarrow", "duckdb", "fundamentals_etl", "tools"]
+    out["libraries"] = {name: bool(check(name)) for name in libs}
+    out["wheel_importable"] = out["libraries"].get("fundamentals_etl", False) and \
+        out["libraries"].get("tools", False)
+
+    conf = {}
+    for key in ("spark.sql.adaptive.enabled",
+                "spark.sql.adaptive.skewJoin.enabled",
+                "spark.sql.shuffle.partitions",
+                "spark.sql.session.timeZone",
+                "spark.sql.ansi.enabled"):
+        try:
+            conf[key] = spark.conf.get(key)
+        except Exception:
+            conf[key] = None
+    out["conf"] = conf
+    out["quota_note"] = "observe ops.run_log duration/rows after a representative parse"
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -81,12 +125,26 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="also check SEC and MotherDuck connectivity",
     )
+    parser.add_argument(
+        "--databricks",
+        action="store_true",
+        help="also check catalog creation, serverless libraries, and Spark conf "
+             "(requires a live SparkSession; run inside Databricks)",
+    )
     args = parser.parse_args(argv)
 
     result: Dict[str, Any] = {"local": check_local()}
     if args.network:
         result["sec"] = check_sec()
         result["motherduck"] = check_motherduck()
+    if args.databricks:
+        try:
+            from pyspark.sql import SparkSession
+
+            spark = SparkSession.builder.getOrCreate()
+            result["databricks"] = check_databricks(spark)
+        except Exception as exc:
+            result["databricks"] = {"ok": False, "reason": str(exc)}
 
     print(json.dumps(result, indent=2, default=str))
     return 0 if result["local"].get("imports_ok") else 1

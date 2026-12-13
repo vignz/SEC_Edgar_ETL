@@ -1,0 +1,110 @@
+[
+  {
+    "name": "annual_basic",
+    "fact_history_count": 1,
+    "fact_current_count": 1,
+    "period_index_count": 1,
+    "fact_history_sha256": "2221a3d7bd7c3bce75be1aadb4ce2d1acdc0ce2e4dc0f81ee78a13c2cfe7e63a",
+    "fact_current_sha256": "448a5a12f2f6f1b6d5a70aa4c0850f80e2a5e04b4a07856f08d0a10c517040d2",
+    "period_index_sha256": "cc9194cf6e67898107550d2289ed3229b006abf02fcf3eb6aed26dea6481c93f"
+  },
+  {
+    "name": "week52",
+    "fact_history_count": 1,
+    "fact_current_count": 1,
+    "period_index_count": 1,
+    "fact_history_sha256": "d3746b06b20ba4502750ab0d758b5ca5d97d85211441b11b50e5647d6f169f6e",
+    "fact_current_sha256": "bf777558003cda1cadb4da4922894280e0d4ed02d17d6def6fe40459cd89ea5d",
+    "period_index_sha256": "d415d2b8e2870967ae01fe6be828e9d60a550c21d4d4a702dcd3ba7c5f3f7925"
+  },
+  {
+    "name": "week53",
+    "fact_history_count": 1,
+    "fact_current_count": 1,
+    "period_index_count": 1,
+    "fact_history_sha256": "f35c67f6b6c3584fdff6822626735e184944cfff8bd7c669274a082d4bb9a5fb",
+    "fact_current_sha256": "b8452466b9f05cd8469cf574d6d0188f69815b24a57de559a3fa97a9f4dcd618",
+    "period_index_sha256": "23fb5a20d4ca93bfad3a7784b827169a7efa4ce28a2610939fd925c81e9038c8"
+  },
+  {
+    "name": "week53_371",
+    "fact_history_count": 1,
+    "fact_current_count": 1,
+    "period_index_count": 1,
+    "fact_history_sha256": "ea726f39385f49961db23e889159d4706b895c626f0c54912242255af619d75e",
+    "fact_current_sha256": "b6d9d0590aaa8b032ac267994d5f88dbf7fae5ac9b3326e7cd3f2c50178e8562",
+    "period_index_sha256": "1fc5a9afbb01c8dc9393d52e34dfd1fce3cc1cf3ee788e05a96dad7b38907f3a"
+  },
+  {
+    "name": "quarter_basic",
+    "fact_history_count": 1,
+    "fact_current_count": 1,
+    "period_index_count": 1,
+    "fact_history_sha256": "fcd1e689c8bd3a9452ea1f4ab1607063035abbd499028052ed08047d90392002",
+    "fact_current_sha256": "0dead8cdd84b38c311d5344e46cb2c1c0945582fd74256f0479ad76c60493956",
+    "period_index_sha256": "4bae15d81a711e91be5c5b8903253502918286ef416f02227bcb6a0a10b90683"
+  },
+  {
+    "name": "quarter_extended_16wk",
+    "fact_history_count": 1,
+    "fact_current_count": 1,
+    "period_index_count": 1,
+    "fact_history_sha256": "3bd8288729f928707829e357538b0b110344afac43d574791ed4d9749ad4a869",
+    "fact_current_sha256": "4be936899b2681798d13697cd2f20913ed0fe3e5f20e787ea7bbaa5eaae413a1",
+    "period_index_sha256": "98efb2c541a64fdd2eafce1f681abd792b89aeb2cf0ae243fd5e5ec29c1beb3c"
+  },
+  {
+    "name": "ytd_181",
+    "fact_history_count": 1,
+    "fact_current_count": 1,
+    "period_index_count": 1,
+    "fact_history_sha256": "2398e2c1053aa4a1eb8014d702bae2f75d0f05df9f48e814bd37fa33724e8469",
+    "fact_current_sha256": "abe440b977f59a11f7cac557a694555bdc08ab5f5c05842217897609a95ae73f",
+    "period_index_sha256": "9a6b32fbbeeaa0b677aab88dea96375865dd685040f83660178a0e7492c12387"
+  },
+  {
+    "name": "other_gap_140",
+    "fact_history_count": 1,
+    "fact_current_count": 1,
+    "period_index_count": 0,
+    "fact_history_sha256": "9ef52591787dc41c64adc8f925d8c7f7ea172e98a257ec9b17a0a1ad2504c6bf",
+    "fact_current_sha256": "140df069c7b8eb0736fef6a96517e21b9e5a6b816f6ec9ed660e0542e943a885",
+    "period_index_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  {
+    "name": "instant_null_start",
+    "fact_history_count": 1,
+    "fact_current_count": 1,
+    "period_index_count": 0,
+    "fact_history_sha256": "5706c58a4460fd27321c971f69761ac357f251c3b2b7c6cf997982e54b8db902",
+    "fact_current_sha256": "43683d821d6a737dc1916d466282721192f879a29e7af9377a2e74fd672a5d1f",
+    "period_index_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  {
+    "name": "fpi_20f",
+    "fact_history_count": 1,
+    "fact_current_count": 1,
+    "period_index_count": 1,
+    "fact_history_sha256": "354facc89770177e55db08d11d232a7ae5a9671e345af955a45fe49a897677dd",
+    "fact_current_sha256": "ed5dbbfa7bc0465de643b25c739d8452fd34f30ca0f6504c65106771259cb328",
+    "period_index_sha256": "d0427617280e96fbec859ac9b695dedfe2b3a6364dd5cdaa94464058a5042b69"
+  },
+  {
+    "name": "fpi_40f",
+    "fact_history_count": 1,
+    "fact_current_count": 1,
+    "period_index_count": 1,
+    "fact_history_sha256": "46b094230d3bf0537ae22609af9bd7c44e4114069fdbe7cc93e6c874c66c491a",
+    "fact_current_sha256": "d8e1bce417a9149954019927707868ac554afe05d277a14a4b45bd598e33ff35",
+    "period_index_sha256": "d922b1fddc8bb5b8442316549ae5ffcbddeec45af318e6a676d735e74d0eec26"
+  },
+  {
+    "name": "amendment_10ka",
+    "fact_history_count": 1,
+    "fact_current_count": 1,
+    "period_index_count": 1,
+    "fact_history_sha256": "a12dc0143bb352a0ba9240132210fc9c8874f303691bccabfa7722e58152ee03",
+    "fact_current_sha256": "248736dcdda0765962c425703d7679cc2439bd2b0eb1fc9abf5b5b46eaa1f719",
+    "period_index_sha256": "9bed604cf57ee2e2e39c07910328e7aadc7c7547f82621b065ce2d74414d161f"
+  }
+]
