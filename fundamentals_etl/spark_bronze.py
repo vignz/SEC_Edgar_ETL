@@ -19,7 +19,9 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import tempfile
 import zipfile
+from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 from typing import Dict, Iterable, Optional, Tuple
@@ -41,22 +43,68 @@ def _archive_stamp(path: Path) -> Dict[str, int]:
 def _one_line_json(raw: bytes) -> Optional[bytes]:
     """Return one NDJSON line for a ZIP member, or None if it is unusable.
 
-    SEC bulk members are normally minified single-line objects, so they are
-    passed through untouched. Pretty-printed members are parsed and
-    re-serialized; the repack reports how many needed that.
+    SEC bulk members are normally minified single-line objects. Fast path:
+    strip a UTF-8 BOM and return the stripped bytes directly, avoiding a
+    decode+re-encode round trip per member (the dominant CPU cost across
+    hundreds of thousands of members). Pretty-printed members are parsed and
+    re-serialized; the repack reports how many needed that. Output is identical
+    to the previous decode/strip/re-encode implementation.
     """
+    if raw.startswith(b"\xef\xbb\xbf"):  # UTF-8 BOM (utf-8-sig)
+        raw = raw[3:]
+    if b"\n" not in raw and b"\r" not in raw:
+        stripped = raw.strip()
+        if not stripped:
+            return None
+        try:
+            stripped.decode("utf-8")  # validate; skip invalid (matches old behavior)
+        except UnicodeDecodeError:
+            return None
+        return stripped
     try:
-        text = raw.decode("utf-8-sig").strip()
+        text = raw.decode("utf-8").strip()
     except UnicodeDecodeError:
         return None
     if not text:
         return None
-    if "\n" not in text and "\r" not in text:
-        return text.encode("utf-8")
     try:
         return json.dumps(json.loads(text), separators=(",", ":")).encode("utf-8")
     except json.JSONDecodeError:
         return None
+
+
+@contextmanager
+def _readable_zip(zip_path: Path):
+    """Yield a path to read the ZIP from.
+
+    A ZIP on a UC Volume / DBFS is copied to driver-local disk first: hundreds
+    of thousands of random member reads over FUSE are far slower than local
+    random reads. Best-effort — on any OSError (e.g. disk space) it falls back
+    to reading the original path, so behavior is never worse than before. The
+    member bytes are identical either way; only read latency changes.
+    """
+    s = str(zip_path)
+    tmp = None
+    if s.startswith("/Volumes/") or s.startswith("/dbfs/"):
+        try:
+            fd, tmp = tempfile.mkstemp(suffix=".zip", prefix="repack_")
+            os.close(fd)
+            shutil.copyfile(zip_path, tmp)
+        except OSError:
+            if tmp:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+            tmp = None
+    try:
+        yield Path(tmp) if tmp else zip_path
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
 
 def repack_zip(zip_path: Path, dest: Path, *, parts: int = 128,
@@ -83,76 +131,79 @@ def repack_zip(zip_path: Path, dest: Path, *, parts: int = 128,
     dest.mkdir(parents=True, exist_ok=True)
     n_parts = max(1, parts)
 
-    if limit is not None:
-        # Smoke-test path: preserve the exact original semantics (limit counts
-        # USABLE members in archive order). Sequential, bounded, deterministic.
-        handles = [(dest / f"part-{index:04d}.ndjson").open("wb")
-                   for index in range(n_parts)]
-        written = reserialized = 0
-        try:
-            with zipfile.ZipFile(zip_path) as zf:
-                for info in zf.infolist():
-                    if info.is_dir():
-                        continue
-                    if not info.filename.lower().endswith(".json"):
-                        continue
-                    if written >= limit:
-                        break
-                    raw = zf.read(info)
-                    line = _one_line_json(raw)
-                    if line is None:
-                        continue
-                    handles[written % n_parts].write(line + b"\n")
-                    written += 1
-                    stripped = raw.strip()
-                    if b"\n" in stripped or b"\r" in stripped:
-                        reserialized += 1
-        finally:
-            for handle in handles:
-                handle.close()
-    else:
-        # Production path: parallel member decompression (plan 1.3 / M1). zlib
-        # releases the GIL, so threads give a real speedup. Each worker owns one
-        # part file and its own ZipFile handle (zipfile is not thread-safe on a
-        # shared handle). Member bytes are identical to the sequential pass;
-        # only the part-file distribution changes (bronze has no row-order
-        # contract; silver sorts explicitly).
-        with zipfile.ZipFile(zip_path) as zf:
-            infos = [i for i in zf.infolist()
-                     if not i.is_dir() and i.filename.lower().endswith(".json")]
-        assignments: list = [[] for _ in range(n_parts)]
-        for idx, info in enumerate(infos):
-            assignments[idx % n_parts].append(info.filename)
-
-        workers = max_workers or min(n_parts, (os.cpu_count() or 4) * 2, 16)
-
-        def write_part(part_index: int):
+    # Read from driver-local disk when the ZIP is on a Volume/DBFS (fast random
+    # member reads vs FUSE). Output bytes are identical; only latency changes.
+    with _readable_zip(zip_path) as src:
+        if limit is not None:
+            # Smoke-test path: preserve the exact original semantics (limit counts
+            # USABLE members in archive order). Sequential, bounded, deterministic.
+            handles = [(dest / f"part-{index:04d}.ndjson").open("wb")
+                       for index in range(n_parts)]
             written = reserialized = 0
-            out_path = dest / f"part-{part_index:04d}.ndjson"
-            with zipfile.ZipFile(zip_path) as zf, out_path.open("wb") as out:
-                for name in assignments[part_index]:
-                    raw = zf.read(name)
-                    line = _one_line_json(raw)
-                    if line is None:
-                        continue
-                    out.write(line + b"\n")
-                    written += 1
-                    stripped = raw.strip()
-                    if b"\n" in stripped or b"\r" in stripped:
-                        reserialized += 1
-            return written, reserialized
+            try:
+                with zipfile.ZipFile(src) as zf:
+                    for info in zf.infolist():
+                        if info.is_dir():
+                            continue
+                        if not info.filename.lower().endswith(".json"):
+                            continue
+                        if written >= limit:
+                            break
+                        raw = zf.read(info)
+                        line = _one_line_json(raw)
+                        if line is None:
+                            continue
+                        handles[written % n_parts].write(line + b"\n")
+                        written += 1
+                        stripped = raw.strip()
+                        if b"\n" in stripped or b"\r" in stripped:
+                            reserialized += 1
+            finally:
+                for handle in handles:
+                    handle.close()
+        else:
+            # Production path: parallel member decompression (plan 1.3 / M1). zlib
+            # releases the GIL, so threads give a real speedup. Each worker owns one
+            # part file and its own ZipFile handle (zipfile is not thread-safe on a
+            # shared handle). Member bytes are identical to the sequential pass;
+            # only the part-file distribution changes (bronze has no row-order
+            # contract; silver sorts explicitly).
+            with zipfile.ZipFile(src) as zf:
+                infos = [i for i in zf.infolist()
+                         if not i.is_dir() and i.filename.lower().endswith(".json")]
+            assignments: list = [[] for _ in range(n_parts)]
+            for idx, info in enumerate(infos):
+                assignments[idx % n_parts].append(info.filename)
 
-        from concurrent.futures import ThreadPoolExecutor
+            workers = max_workers or min(n_parts, (os.cpu_count() or 4) * 2, 32)
 
-        with ThreadPoolExecutor(max_workers=workers) as ex:
-            results = list(ex.map(write_part, range(n_parts)))
-        written = sum(r[0] for r in results)
-        reserialized = sum(r[1] for r in results)
+            def write_part(part_index: int):
+                written = reserialized = 0
+                out_path = dest / f"part-{part_index:04d}.ndjson"
+                with zipfile.ZipFile(src) as zf, out_path.open("wb") as out:
+                    for name in assignments[part_index]:
+                        raw = zf.read(name)
+                        line = _one_line_json(raw)
+                        if line is None:
+                            continue
+                        out.write(line + b"\n")
+                        written += 1
+                        stripped = raw.strip()
+                        if b"\n" in stripped or b"\r" in stripped:
+                            reserialized += 1
+                return written, reserialized
 
-    marker.write_text(json.dumps(stamp), encoding="utf-8")
-    print(f"repack {zip_path.name}: {written} members, "
-          f"{reserialized} reserialized, {n_parts} parts")
-    return dest
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                results = list(ex.map(write_part, range(n_parts)))
+            written = sum(r[0] for r in results)
+            reserialized = sum(r[1] for r in results)
+
+        marker.write_text(json.dumps(stamp), encoding="utf-8")
+        print(f"repack {zip_path.name}: {written} members, "
+              f"{reserialized} reserialized, {n_parts} parts")
+        return dest
 
 
 def extract_zip(zip_path: Path, dest: Path, *, force: bool = False,
@@ -281,15 +332,18 @@ def _submissions_schema():
 def _try_date(name: str, fmt: Optional[str] = None):
     from pyspark.sql import functions as F
 
-    arg = f"`{name}`" if fmt is None else f"`{name}`, '{fmt}'"
-    return F.expr(f"try_to_date({arg})")
+    # Pass the format as a literal column, NOT embedded in a SQL string: a
+    # pattern like yyyy-MM-dd'T'HH:mm:ss.SSS contains single quotes that would
+    # break F.expr("...'{fmt}'") (PARSE_SYNTAX_ERROR at 'T').
+    col = F.col(name)
+    return F.try_to_date(col) if fmt is None else F.try_to_date(col, F.lit(fmt))
 
 
 def _try_timestamp(name: str, fmt: Optional[str] = None):
     from pyspark.sql import functions as F
 
-    arg = f"`{name}`" if fmt is None else f"`{name}`, '{fmt}'"
-    return F.expr(f"try_to_timestamp({arg})")
+    col = F.col(name)
+    return F.try_to_timestamp(col) if fmt is None else F.try_to_timestamp(col, F.lit(fmt))
 
 
 def _cik_from_path():
@@ -419,7 +473,11 @@ def _rows_written(spark, table: str) -> int:
 
 def _write(spark, table: str, df, mode: str) -> int:
     delta_table, _ = bronze.resolve_bronze_table(table)
-    _to_bronze(df, table).write.mode(mode).saveAsTable(delta_table)
+    # optimizeWrite balances file sizes on every append (complements liquid
+    # clustering by cik; avoids the skewed form-keyed write + small files).
+    (_to_bronze(df, table).write
+     .option("optimizeWrite", "true")
+     .mode(mode).saveAsTable(delta_table))
     return _rows_written(spark, delta_table)
 
 

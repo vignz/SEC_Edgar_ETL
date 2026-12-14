@@ -18,7 +18,11 @@ CREATE TABLE IF NOT EXISTS bronze.cf_fact (
   frame STRING,
   source_file STRING,
   manifest_id STRING
-) USING DELTA PARTITIONED BY (form);
+) USING DELTA CLUSTER BY (cik);
+-- Liquid clustering by cik (12.6k distinct, balanced) instead of PARTITIONED BY
+-- form (120 distinct, heavily skewed: 10-K/10-Q dominate). The form-keyed write
+-- shuffle held 26GB (83% of query memory); cik clustering balances the write and
+-- enables data skipping for cik-pruned reads. Requires DBR 15.2+ (serverless ok).
 
 CREATE TABLE IF NOT EXISTS bronze.submissions (
   cik BIGINT,

@@ -31,7 +31,7 @@ variables:
       with `uv build --wheel`, then upload:
       databricks fs cp dist/sec_edgar_etl-0.1.0-py3-none-any.whl
       /Volumes/sec/bronze/raw/wheels/sec_edgar_etl-0.1.0-py3-none-any.whl
-    default: /Volumes/sec/bronze/raw/wheels/sec_edgar_etl-0.1.0-py3-none-any.whl
+    default: /Volumes/sec/bronze/raw/wheels/sec_edgar_etl-0.1.1-py3-none-any.whl
 
 resources:
   jobs:
@@ -45,11 +45,18 @@ resources:
           spec:
             environment_version: "6"
             dependencies:
+              # Core packages: RANGES so pip uses the runtime's immutable-
+              # constrained versions (serverless Python 3.12). duckdb is not a
+              # core package, so pin it. The ETL code runs from the bundle-synced
+              # Workspace files (run_pipeline.py adds them to sys.path; PYTHONPATH
+              # is set), so NO wheel dependency is needed for the driver stages.
+              # Phase 4 applyInPandas executors will need the wheel + Volume read
+              # access granted to the compute identity.
               - duckdb==2.0.1
               - pandas>=2.0.0
               - numpy>=1.24.0
+              - pyarrow>=15.0.0
               - requests>=2.31.0
-              - "${var.etl_wheel}"
       environment_variables:
         - environment_variables_key: runtime_env
           spec:
@@ -181,11 +188,18 @@ resources:
           spec:
             environment_version: "6"
             dependencies:
+              # Core packages: RANGES so pip uses the runtime's immutable-
+              # constrained versions (serverless Python 3.12). duckdb is not a
+              # core package, so pin it. The ETL code runs from the bundle-synced
+              # Workspace files (run_pipeline.py adds them to sys.path; PYTHONPATH
+              # is set), so NO wheel dependency is needed for the driver stages.
+              # Phase 4 applyInPandas executors will need the wheel + Volume read
+              # access granted to the compute identity.
               - duckdb==2.0.1
               - pandas>=2.0.0
               - numpy>=1.24.0
+              - pyarrow>=15.0.0
               - requests>=2.31.0
-              - "${var.etl_wheel}"
       environment_variables:
         - environment_variables_key: runtime_env
           spec:
@@ -326,11 +340,18 @@ resources:
           spec:
             environment_version: "6"
             dependencies:
+              # Core packages: RANGES so pip uses the runtime's immutable-
+              # constrained versions (serverless Python 3.12). duckdb is not a
+              # core package, so pin it. The ETL code runs from the bundle-synced
+              # Workspace files (run_pipeline.py adds them to sys.path; PYTHONPATH
+              # is set), so NO wheel dependency is needed for the driver stages.
+              # Phase 4 applyInPandas executors will need the wheel + Volume read
+              # access granted to the compute identity.
               - duckdb==2.0.1
               - pandas>=2.0.0
               - numpy>=1.24.0
+              - pyarrow>=15.0.0
               - requests>=2.31.0
-              - "${var.etl_wheel}"
       environment_variables:
         - environment_variables_key: runtime_env
           spec:
@@ -384,11 +405,18 @@ resources:
           spec:
             environment_version: "6"
             dependencies:
+              # Core packages: RANGES so pip uses the runtime's immutable-
+              # constrained versions (serverless Python 3.12). duckdb is not a
+              # core package, so pin it. The ETL code runs from the bundle-synced
+              # Workspace files (run_pipeline.py adds them to sys.path; PYTHONPATH
+              # is set), so NO wheel dependency is needed for the driver stages.
+              # Phase 4 applyInPandas executors will need the wheel + Volume read
+              # access granted to the compute identity.
               - duckdb==2.0.1
               - pandas>=2.0.0
               - numpy>=1.24.0
+              - pyarrow>=15.0.0
               - requests>=2.31.0
-              - "${var.etl_wheel}"
       environment_variables:
         - environment_variables_key: runtime_env
           spec:
