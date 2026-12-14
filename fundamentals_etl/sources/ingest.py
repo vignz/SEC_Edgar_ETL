@@ -32,9 +32,16 @@ def ingest(
     out: List[ManifestEntry] = []
     for src in sources:
         prior = manifest.by_url(src.url)
+        dest_path = dest_dir / src.file_name
+        # A conditional 304 is meaningless if the local file is missing (e.g. the
+        # volume lost it, or a prior run wrote to ephemeral storage). Force a full
+        # download when the destination is absent so downstream bronze always has
+        # input instead of silently processing zero rows.
+        if not dest_path.exists():
+            prior = None
         result = client.download(
             src.url,
-            dest_dir / src.file_name,
+            dest_path,
             prior_etag=prior.etag if prior else None,
             prior_last_modified=prior.last_modified if prior else None,
         )

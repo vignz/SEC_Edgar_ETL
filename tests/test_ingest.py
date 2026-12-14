@@ -96,6 +96,28 @@ def test_conditional_get_304_leaves_file(tmp_path):
     assert (tmp_path / "raw" / "fsds.zip").read_bytes() == body
 
 
+def test_missing_local_file_forces_redownload(tmp_path):
+    # Regression: a 304 must not skip download when the local file is gone
+    # (volume lost it). Otherwise bronze silently processes zero rows.
+    body = _zip_bytes()
+    session = FakeSession([
+        FakeResponse(200, body, {"ETag": '"v1"'}),
+        FakeResponse(200, body, {"ETag": '"v1"'}),  # forced full download, not 304
+    ])
+    client = _client(session)
+    manifest = Manifest(tmp_path / "manifest.json")
+    src = SourceFile("fsds", "https://example.test/fsds.zip", "fsds.zip", "zip")
+
+    first = ingest([src], tmp_path / "raw", manifest, client)
+    assert first[0].status == "downloaded"
+    (tmp_path / "raw" / "fsds.zip").unlink()  # simulate the volume losing the file
+
+    second = ingest([src], tmp_path / "raw", manifest, client)
+    assert second[0].status == "downloaded"  # NOT not_modified
+    assert "If-None-Match" not in session.calls[1][1]["headers"]
+    assert (tmp_path / "raw" / "fsds.zip").read_bytes() == body
+
+
 def test_invalid_zip_is_rejected_and_temp_removed(tmp_path):
     session = FakeSession([FakeResponse(200, b"not a zip")])
     client = _client(session)
