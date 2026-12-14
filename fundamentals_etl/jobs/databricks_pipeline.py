@@ -327,10 +327,17 @@ def _notes(args, spark, result) -> int:
     if args.dry_run:
         print("dry-run notes: would parse FSNDS report frames")
         return 0
-    from pyspark.sql.functions import col
     cutoff = _cutoff(args)
+    if getattr(args, "notes_engine", "python") == "spark":
+        from fundamentals_etl import notes_spark
+        return notes_spark.run(spark, SETTINGS.bronze, SETTINGS.silver,
+                               cutoff=cutoff, limit=args.limit, write_df=_write_df)
+    from pyspark.sql.functions import col
     subs = spark.table(f"{SETTINGS.bronze}.fsnds_sub")
-    adshs = [r[0] for r in subs.select("adsh").distinct().limit(args.limit or 1000).collect()]
+    adsh_q = subs.select("adsh").distinct()
+    if args.limit is not None:
+        adsh_q = adsh_q.limit(args.limit)
+    adshs = [r[0] for r in adsh_q.collect()]
     w = _StageWriter(spark)
     for adsh in adshs:
         sub = [r.asDict() for r in subs.filter(col("adsh") == adsh).collect()]
@@ -342,10 +349,19 @@ def _notes(args, spark, result) -> int:
             return [r.asDict() for r in spark.table(f"{SETTINGS.bronze}.{table}")
                     .filter(col("adsh") == adsh).collect()]
         period = sub[0].get("period")
+        num_rows = take("fsnds_num", "")
+        # fsnds_dim has no adsh column (it is keyed by dimhash and referenced
+        # from fsnds_num.dimh), so filtering it by adsh fails analysis. Fetch
+        # only the dimension members this filing's numeric facts point at.
+        dimh = sorted({r.get("dimh") for r in num_rows if r.get("dimh")})
+        dim_rows = []
+        if dimh:
+            dim_rows = [r.asDict() for r in spark.table(f"{SETTINGS.bronze}.fsnds_dim")
+                        .filter(col("dimhash").isin(dimh)).collect()]
         notes_dict = notes.parse_filing_notes(
             int(sub[0].get("cik")), period, adsh,
             ren_rows=take("fsnds_ren", ""), pre_rows=take("fsnds_pre", ""),
-            num_rows=take("fsnds_num", ""), dim_rows=take("fsnds_dim", ""),
+            num_rows=num_rows, dim_rows=dim_rows,
             txt_rows=take("fsnds_txt", ""),
         )
         w.add(f"{SETTINGS.silver}.filing_notes", [notes.filing_notes_row(notes_dict)])
@@ -356,9 +372,16 @@ def _governance(args, spark, result) -> int:
     if args.dry_run:
         print("dry-run governance: would normalize insider/13F")
         return 0
+    if getattr(args, "governance_engine", "python") == "spark":
+        from fundamentals_etl import governance_spark
+        return governance_spark.run(spark, SETTINGS.bronze, SETTINGS.silver,
+                                    limit=args.limit, write_df=_write_df)
     from pyspark.sql.functions import col
     subs = spark.table(f"{SETTINGS.bronze}.insider_submission")
-    ciks = [r[0] for r in subs.select("issuer_cik").distinct().limit(args.limit or 1000).collect()]
+    cik_q = subs.select("issuer_cik").distinct()
+    if args.limit is not None:
+        cik_q = cik_q.limit(args.limit)
+    ciks = [r[0] for r in cik_q.collect()]
     w = _StageWriter(spark)
     for cik in ciks:
         def take(table):
@@ -440,6 +463,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="canonical engine: Arrow groupBy.applyInPandas (Phase 4) "
                              "or the Python per-CIK oracle loop. Default python until "
                              "the workspace shadow gate passes.")
+    parser.add_argument("--notes-engine", choices=("python", "spark"), default="python",
+                        help="notes engine: Arrow applyInPandas per accession "
+                             "(Phase 5) or the per-adsh Python oracle loop.")
+    parser.add_argument("--governance-engine", choices=("python", "spark"), default="python",
+                        help="insider governance engine: Arrow applyInPandas per "
+                             "issuer CIK or the per-CIK Python oracle loop.")
     parser.add_argument("--shard", type=_shard_arg, default=None,
                         help="Python engine fan-out: I/N selects member/table "
                              "shard I of N")

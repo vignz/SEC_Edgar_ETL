@@ -2092,9 +2092,15 @@ def derive_returns(pm: PeriodMetrics, prior: Optional[PeriodMetrics] = None) -> 
     # (revenue/avg assets) * (avg assets/avg equity)
     pretax = pm.v("pretax_income")
     if None not in (pretax, ebit, rev, avg_a, avg_e):
-        dupont = (_div(ni, pretax) * _div(pretax, ebit) * _div(ebit, rev)
-                  * _div(rev, avg_a) * _div(avg_a, avg_e))
-        if dupont is not None:
+        # _div returns None when a denominator is 0. A filer can legitimately
+        # report pretax_income/ebit/revenue of 0, so guard the product: without
+        # this, one zero denominator raised TypeError and aborted the whole CIK.
+        factors = (
+            _div(ni, pretax), _div(pretax, ebit), _div(ebit, rev),
+            _div(rev, avg_a), _div(avg_a, avg_e),
+        )
+        if None not in factors:
+            dupont = factors[0] * factors[1] * factors[2] * factors[3] * factors[4]
             pm.derived("dupont_5_step", dupont, Unit.RATIO,
                        "tax_burden * interest_burden * operating_margin * asset_turnover * equity_multiplier")
 

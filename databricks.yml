@@ -340,13 +340,17 @@ resources:
           spec:
             environment_version: "6"
             dependencies:
+              # Project wheel (fundamentals_etl + tools.Stmt_Analysis). The
+              # driver stages run from the bundle-synced Workspace files
+              # (run_pipeline.py puts them on sys.path), but the Phase 4
+              # canonical applyInPandas UDFs execute on server-side workers,
+              # which only see this environment. scripts/deploy.ps1 rebuilds
+              # the wheel from the working tree and uploads it to this path
+              # before `bundle deploy`; a stale wheel means stale UDF code.
+              - "${var.etl_wheel}"
               # Core packages: RANGES so pip uses the runtime's immutable-
               # constrained versions (serverless Python 3.12). duckdb is not a
-              # core package, so pin it. The ETL code runs from the bundle-synced
-              # Workspace files (run_pipeline.py adds them to sys.path; PYTHONPATH
-              # is set), so NO wheel dependency is needed for the driver stages.
-              # Phase 4 applyInPandas executors will need the wheel + Volume read
-              # access granted to the compute identity.
+              # core package, so pin it.
               - duckdb==2.0.1
               - pandas>=2.0.0
               - numpy>=1.24.0
@@ -375,7 +379,9 @@ resources:
           environment_variables_key: runtime_env
           spark_python_task:
             python_file: run_pipeline.py
-            parameters: ["--stage", "canonical"]
+            # Phase 4: Arrow groupBy("cik").applyInPandas instead of the
+            # per-CIK Python oracle loop (one driver collect per company).
+            parameters: ["--stage", "canonical", "--canonical-engine", "spark"]
           
         - task_key: notes
           depends_on: [{task_key: silver_facts}]
@@ -383,7 +389,9 @@ resources:
           environment_variables_key: runtime_env
           spark_python_task:
             python_file: run_pipeline.py
-            parameters: ["--stage", "notes"]
+            # Phase 5: Arrow applyInPandas per accession instead of the
+            # per-adsh driver loop (one scan per FSNDS table per filing).
+            parameters: ["--stage", "notes", "--notes-engine", "spark"]
           
         - task_key: insider
           depends_on: [{task_key: silver_facts}]
@@ -391,7 +399,9 @@ resources:
           environment_variables_key: runtime_env
           spark_python_task:
             python_file: run_pipeline.py
-            parameters: ["--stage", "governance"]
+            # Phase 5: Arrow applyInPandas per issuer CIK instead of the
+            # per-CIK driver loop (3 accession-IN scans per issuer).
+            parameters: ["--stage", "governance", "--governance-engine", "spark"]
           
         # 13F silver is NOT wired: the current governance stage handles
         # insider only. Add a full-scale Spark task after holding_rows is
