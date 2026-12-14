@@ -364,7 +364,10 @@ resources:
           environment_variables_key: runtime_env
           spark_python_task:
             python_file: run_pipeline.py
-            parameters: ["--stage", "silver_facts"]
+            # Native Spark engine (Phase 3): one broadcast join + window
+            # shuffles instead of the per-CIK Python oracle loop, which scans
+            # bronze.fsds_num once per company (O(CIKs x facts)).
+            parameters: ["--stage", "silver_facts", "--silver-engine", "spark"]
           
         - task_key: canonical
           depends_on: [{task_key: silver_facts}]

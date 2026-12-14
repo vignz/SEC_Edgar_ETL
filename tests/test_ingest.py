@@ -86,8 +86,8 @@ def test_conditional_get_304_leaves_file(tmp_path):
     manifest = Manifest(tmp_path / "manifest.json")
     src = SourceFile("fsds", "https://example.test/fsds.zip", "fsds.zip", "zip")
 
-    first = ingest([src], tmp_path / "raw", manifest, client)
-    second = ingest([src], tmp_path / "raw", manifest, client)
+    first = ingest([src], tmp_path / "raw", manifest, client, force=False)
+    second = ingest([src], tmp_path / "raw", manifest, client, force=False)
 
     assert first[0].status == "downloaded"
     assert second[0].status == "not_modified"

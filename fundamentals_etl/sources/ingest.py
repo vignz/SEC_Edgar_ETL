@@ -23,22 +23,22 @@ def ingest(
     dest_dir: Path,
     manifest: Manifest,
     client: SecClient,
+    *,
+    force: bool = True,
 ) -> List[ManifestEntry]:
-    """Download sources with conditional GET; update and save the manifest.
+    """Download sources and update/save the manifest.
 
-    A 304 leaves the existing file untouched and records ``not_modified``.
+    force=True (default) ignores the manifest's etags and downloads fresh every
+    run, overwriting the destination with the latest data. This is required on
+    serverless because the Volume does not reliably persist job-written files: a
+    cached 304 ``not_modified`` would otherwise leave bronze with no input.
+    force=False restores conditional GETs (304 leaves the file untouched).
     """
     dest_dir.mkdir(parents=True, exist_ok=True)
     out: List[ManifestEntry] = []
     for src in sources:
-        prior = manifest.by_url(src.url)
+        prior = None if force else manifest.by_url(src.url)
         dest_path = dest_dir / src.file_name
-        # A conditional 304 is meaningless if the local file is missing (e.g. the
-        # volume lost it, or a prior run wrote to ephemeral storage). Force a full
-        # download when the destination is absent so downstream bronze always has
-        # input instead of silently processing zero rows.
-        if not dest_path.exists():
-            prior = None
         result = client.download(
             src.url,
             dest_path,

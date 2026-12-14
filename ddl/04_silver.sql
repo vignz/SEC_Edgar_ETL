@@ -1,5 +1,10 @@
 -- Silver: normalized company, facts, periods, canonical metrics, notes,
 -- insider/13F rows.
+--
+-- The fact/canonical tables are CLUSTER BY (cik): canonical and gold read and
+-- group by company, and every silver run replaces the table wholesale. Delta's
+-- autoOptimize table properties keep the clustered writes from producing small
+-- files. Liquid clustering requires DBR 15.2+ (serverless ok), as cf_fact does.
 
 CREATE TABLE IF NOT EXISTS silver.dim_company (
   cik BIGINT,
@@ -38,7 +43,12 @@ CREATE TABLE IF NOT EXISTS silver.fact_history (
   superseded_by STRING,
   source STRING,
   manifest_id STRING
-) USING DELTA;
+) USING DELTA
+CLUSTER BY (cik)
+TBLPROPERTIES (
+  'delta.autoOptimize.optimizeWrite' = 'true',
+  'delta.autoOptimize.autoCompact' = 'true'
+);
 
 CREATE TABLE IF NOT EXISTS silver.fact_current (
   cik BIGINT,
@@ -54,7 +64,12 @@ CREATE TABLE IF NOT EXISTS silver.fact_current (
   period_type STRING,
   duration_days INT,
   ambiguity STRING
-) USING DELTA;
+) USING DELTA
+CLUSTER BY (cik)
+TBLPROPERTIES (
+  'delta.autoOptimize.optimizeWrite' = 'true',
+  'delta.autoOptimize.autoCompact' = 'true'
+);
 
 CREATE TABLE IF NOT EXISTS silver.period_index (
   cik BIGINT,
@@ -68,7 +83,12 @@ CREATE TABLE IF NOT EXISTS silver.period_index (
   filed DATE,
   is_amendment BOOLEAN,
   superseded_by STRING
-) USING DELTA;
+) USING DELTA
+CLUSTER BY (cik)
+TBLPROPERTIES (
+  'delta.autoOptimize.optimizeWrite' = 'true',
+  'delta.autoOptimize.autoCompact' = 'true'
+);
 
 CREATE TABLE IF NOT EXISTS silver.canonical_metric (
   cik BIGINT,
@@ -88,7 +108,12 @@ CREATE TABLE IF NOT EXISTS silver.canonical_metric (
   attempted_tags ARRAY<STRING>,
   scale INT,
   meta STRING
-) USING DELTA;
+) USING DELTA
+CLUSTER BY (cik)
+TBLPROPERTIES (
+  'delta.autoOptimize.optimizeWrite' = 'true',
+  'delta.autoOptimize.autoCompact' = 'true'
+);
 
 CREATE TABLE IF NOT EXISTS silver.insider_txn (
   accession STRING,

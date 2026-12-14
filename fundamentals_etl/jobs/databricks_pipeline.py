@@ -168,7 +168,8 @@ def _ingest(args, spark, result) -> int:
     client = SecClient(rate_per_sec=args.rate)
     manifest = Manifest.load(_manifest_path(args))
     sources = resolve_all(client, include_index=not args.stable_only)
-    entries = do_ingest(sources, Path(args.dest), manifest, client)
+    entries = do_ingest(sources, Path(args.dest), manifest, client,
+                        force=not getattr(args, "conditional_get", False))
     ops.write_manifest([e.to_dict() for e in entries], spark=spark,
                        json_path=_manifest_path(args))
     return len(entries)
@@ -452,6 +453,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="bronze spark engine: NDJSON part files for the "
                              "companyfacts/submissions archives (default 128)")
     parser.add_argument("--stable-only", action="store_true")
+    parser.add_argument("--conditional-get", action="store_true",
+                        help="ingest: use conditional GETs (304) instead of the "
+                             "default forced fresh download. Default forces a "
+                             "fresh download each run (latest data, overwrites "
+                             "raw) because serverless Volume writes may not persist.")
     parser.add_argument("--rate", type=float, default=9.0)
     parser.add_argument("--database", default="sec_serving")
     parser.add_argument("--full-rebuild", action="store_true")

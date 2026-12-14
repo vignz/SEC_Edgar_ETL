@@ -1,8 +1,9 @@
 """Native Spark silver facts/periods (optimization plan Phase 3).
 
 Ports ``silver_facts.py`` (classify_period / facts_from_* / build_fact_history /
-build_fact_current / build_period_index) to Catalyst expressions + windows. The
-Python module remains the test oracle; this must reproduce it row-for-row.
+build_fact_current / build_period_index) to Catalyst expressions + hash
+aggregations. The Python module remains the test oracle; this must reproduce it
+row-for-row.
 
 Key parity rules preserved:
   * classify_period when-chain order and the 131-149 day "other" gap; instant
@@ -11,14 +12,15 @@ Key parity rules preserved:
     ("/" split, version==adsh -> custom, empty -> custom); segments/coreg trim
     exclusion; manifest_id coalesce(num, sub).
   * Python's stable sort inserts companyfacts before fsds. ``_src_rank`` makes
-    Spark's window ordering deterministic the same way. Within a (filed, accn)
-    tie the history order (start_date, then source insertion) decides "latest",
-    so windows order by (filed, accn, start_date, src_rank).
+    Spark's ordering deterministic the same way. Within a (filed, accn) tie the
+    history order (start_date, then source insertion) decides "latest", so the
+    aggregations order by (filed, accn, start_date, src_rank).
   * AMBIGUOUS_TAG: strict ``>`` 0.5% * max(1, |latest|); null val on conflict.
   * period_index: keep-types filter, latest filed, fp empty -> FY/Q default,
     fiscal_year = end_date.year.
 
-No per-CIK loop, no driver collect: one broadcast join + a few window shuffles.
+No per-CIK loop, no driver collect: one broadcast join + hash aggregations
+(no sort-based windows over the ~50M-row fact set).
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 
-from pyspark.sql import DataFrame, Window
+from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
 from .silver_facts import REL_TOLERANCE
@@ -114,13 +116,36 @@ def build_facts(cf_df: DataFrame, num_df: DataFrame, sub_df: DataFrame,
 
 def build_history(facts: DataFrame) -> DataFrame:
     facts = facts.withColumn("_src_rank", _src_rank())
-    w = (Window.partitionBy(*_KEY)
-         .orderBy(F.col("start_date").asc_nulls_first(), F.col("end_date").asc(),
-                  F.col("filed").asc_nulls_first(), _accn_k().asc(), F.col("_src_rank").asc()))
-    wa = w.rowsBetween(Window.unboundedPreceding, Window.unboundedFollowing)
-    hist = facts.withColumn("superseded_by",
-                            F.when(F.row_number().over(w) < F.count("*").over(wa),
-                                   F.last_value("accn").over(wa)).otherwise(F.lit(None)))
+    accn_key = _accn_k()
+    # One hash aggregate instead of a window sort: the natural key is almost
+    # unique per row, so sorting ~50M tiny groups is pure overhead.
+    # ``max`` over this struct reproduces the oracle's ordering
+    # (start_date, end_date, filed, accn, then source insertion via _src_rank);
+    # ``accn_out`` carries the last version's accession.
+    ordered = F.struct(
+        F.col("start_date").alias("start_date"),
+        F.col("end_date").alias("end_date"),
+        F.col("filed").alias("filed"),
+        accn_key.alias("accn_key"),
+        F.col("_src_rank").alias("src_rank"),
+        F.col("accn").alias("accn_out"),
+    )
+    grouped = facts.groupBy(*_KEY).agg(F.max(ordered).alias("_last"))
+    hist = facts.join(grouped, _KEY, "left")
+    # A row is the last version iff it holds the group's maximum sort tuple.
+    # Field-wise null-safe equality matters: ``==`` returns null whenever
+    # start_date/filed are null, which would take the wrong branch.
+    is_last = (
+        F.col("start_date").eqNullSafe(F.col("_last.start_date"))
+        & F.col("end_date").eqNullSafe(F.col("_last.end_date"))
+        & F.col("filed").eqNullSafe(F.col("_last.filed"))
+        & accn_key.eqNullSafe(F.col("_last.accn_key"))
+        & F.col("_src_rank").eqNullSafe(F.col("_last.src_rank"))
+    )
+    hist = hist.withColumn(
+        "superseded_by",
+        F.when(is_last, F.lit(None).cast("string"))
+         .otherwise(F.col("_last.accn_out")))
     return hist.select(
         "cik", "taxonomy", "tag", "unit", "start_date", "end_date", "val", "accn",
         "form", "filed", "fy", "fp", "period_type", "duration_days", "is_amendment",
@@ -130,46 +155,74 @@ def build_history(facts: DataFrame) -> DataFrame:
 def build_current(hist: DataFrame) -> DataFrame:
     h = hist.withColumn("_src_rank", _src_rank())
     # latest = max by (filed, accn, start_date, src_rank) — replicates Python's
-    # stable (filed, accn) sort over the history order.
-    w = (Window.partitionBy(*_KEY)
-         .orderBy(F.col("filed").asc_nulls_first(), _accn_k().asc(),
-                  F.col("start_date").asc_nulls_first(), F.col("_src_rank").asc()))
-    wa = w.rowsBetween(Window.unboundedPreceding, Window.unboundedFollowing)
-    latest_val = F.last_value("val").over(wa)
-    rn, cnt = F.row_number().over(w), F.count("*").over(wa)
-    tol = F.lit(REL_TOLERANCE) * F.greatest(F.lit(1.0), F.abs(latest_val))
-    h = h.withColumn("_conflict",
-                     F.when((rn < cnt) & (F.abs(F.col("val") - latest_val) > tol), 1).otherwise(0))
+    # stable (filed, accn) sort over the history order. The payload fields after
+    # that prefix only break exact ties deterministically.
+    latest = F.struct(
+        F.col("filed").alias("filed"),
+        _accn_k().alias("accn_key"),
+        F.col("start_date").alias("start_date"),
+        F.col("_src_rank").alias("src_rank"),
+        F.col("val").alias("val"),
+        F.col("accn").alias("accn"),
+        F.col("form").alias("form"),
+        F.col("duration_days").alias("duration_days"),
+    )
+    non_nan = F.when(~F.isnan(F.col("val")), F.col("val"))
     agg = h.groupBy(*_KEY).agg(
-        F.max("_conflict").alias("_amb"),
-        F.max(F.struct(F.col("filed"), _accn_k().alias("_accn_k"), F.col("start_date"),
-                       F.col("_src_rank"), F.col("val"), F.col("accn"), F.col("form"),
-                       F.col("duration_days"))).alias("_latest"))
+        F.max(latest).alias("_latest"),
+        F.min(non_nan).alias("_min_val"),
+        F.max(non_nan).alias("_max_val"),
+    )
+    latest_val = F.col("_latest.val")
+    tol = F.lit(REL_TOLERANCE) * F.greatest(F.lit(1.0), F.abs(latest_val))
+    # max |val - latest| in a group is attained at its min or max val, so two
+    # scalar aggregates replace the window pass that tested every row. NaN is
+    # excluded because Python's ``abs(nan - x) > tol`` is always false.
+    deviates = (F.greatest(F.abs(F.col("_min_val") - latest_val),
+                           F.abs(F.col("_max_val") - latest_val)) > tol)
     # Select in DDL column order (silver.fact_current); _write_df casts by name.
     return agg.select(
         F.col("cik"), F.col("taxonomy"), F.col("tag"), F.col("unit"),
         F.col("_latest.start_date").alias("start_date"), F.col("end_date"),
-        F.when(F.col("_amb") > 0, F.lit(None).cast("double"))
-         .otherwise(F.col("_latest.val")).alias("val"),
+        F.when(deviates, F.lit(None).cast("double"))
+         .otherwise(latest_val).alias("val"),
         F.col("_latest.accn").alias("accn"), F.col("_latest.form").alias("form"),
         F.col("_latest.filed").alias("filed"), F.col("period_type"),
         F.col("_latest.duration_days").alias("duration_days"),
-        F.when(F.col("_amb") > 0, F.lit("AMBIGUOUS_TAG")).otherwise(F.lit(None)).alias("ambiguity"))
+        F.when(deviates, F.lit("AMBIGUOUS_TAG")).otherwise(F.lit(None)).alias("ambiguity"))
 
 
 def build_index(hist: DataFrame) -> DataFrame:
     h = hist.filter(F.col("period_type").isin(*KEEP_TYPES)).withColumn("_src_rank", _src_rank())
-    w = (Window.partitionBy("cik", "end_date", "period_type")
-         .orderBy(F.col("filed").desc_nulls_last(), _accn_k().desc(),
-                  F.col("start_date").desc_nulls_last(), F.col("_src_rank").desc()))
-    h = h.withColumn("_rn", F.row_number().over(w)).filter(F.col("_rn") == 1)
-    return h.select(
-        "cik", F.col("end_date").alias("period_end"), "period_type", "duration_days",
+    # Latest filed row per (cik, end_date, period_type) — one hash aggregate
+    # instead of a row_number window. The ordering prefix is
+    # (filed, accn, start_date, src_rank); everything after it is payload.
+    latest = F.struct(
+        F.col("filed").alias("filed"),
+        _accn_k().alias("accn_key"),
+        F.col("start_date").alias("start_date"),
+        F.col("_src_rank").alias("src_rank"),
+        F.col("duration_days").alias("duration_days"),
+        F.col("fp").alias("fp"),
+        F.col("form").alias("form"),
+        F.col("accn").alias("accn"),
+        F.col("is_amendment").alias("is_amendment"),
+        F.col("superseded_by").alias("superseded_by"),
+    )
+    agg = h.groupBy("cik", "end_date", "period_type").agg(
+        F.max(latest).alias("_latest"))
+    return agg.select(
+        F.col("cik"), F.col("end_date").alias("period_end"), F.col("period_type"),
+        F.col("_latest.duration_days").alias("duration_days"),
         F.year(F.col("end_date")).alias("fiscal_year"),
-        F.coalesce(F.nullif(F.col("fp"), F.lit("")),
+        F.coalesce(F.nullif(F.col("_latest.fp"), F.lit("")),
                    F.when(F.col("period_type") == "annual", F.lit("FY"))
                     .otherwise(F.lit("Q"))).alias("fiscal_period"),
-        "form", "accn", "filed", "is_amendment", "superseded_by")
+        F.col("_latest.form").alias("form"),
+        F.col("_latest.accn").alias("accn"),
+        F.col("_latest.filed").alias("filed"),
+        F.col("_latest.is_amendment").alias("is_amendment"),
+        F.col("_latest.superseded_by").alias("superseded_by"))
 
 
 def silver_frames(cf_df: DataFrame, num_df: DataFrame, sub_df: DataFrame,
@@ -187,6 +240,12 @@ def run(spark, bronze: str, silver: str, cutoff: Optional[date] = None,
     ``limit`` (smoke tests) restricts to N CIKs sourced from bronze.submissions
     (M3: no distinct() over the 100M+ row cf_fact). write_df is injected by the
     pipeline (_write_df); defaults to a simple overwrite.
+
+    ``fact_history`` is written first and read back from Delta; ``fact_current``
+    and ``period_index`` are then derived from that materialization. Without
+    this, Spark is lazy and each of the three writes would re-evaluate the whole
+    upstream lineage (bronze scan + broadcast join + union + classification +
+    history aggregation), doing ~3x the source work for one result.
     """
     cf = spark.table(f"{bronze}.cf_fact")
     num = spark.table(f"{bronze}.fsds_num")
@@ -196,12 +255,15 @@ def run(spark, bronze: str, silver: str, cutoff: Optional[date] = None,
         cf = cf.join(ciks, "cik", "left_semi")
         sub = sub.join(ciks, "cik", "left_semi")
         num = num.join(sub.select("adsh").distinct(), "adsh", "left_semi")
-    hist, cur, idx = silver_frames(cf, num, sub, cutoff)
+    hist = build_history(build_facts(cf, num, sub, cutoff))
     if write_df is None:
         def write_df(spark, table, df, mode="overwrite"):
             df.write.mode(mode).saveAsTable(table)
             return df.count()
     total = write_df(spark, f"{silver}.fact_history", hist)
-    total += write_df(spark, f"{silver}.fact_current", cur)
-    total += write_df(spark, f"{silver}.period_index", idx)
+    # One materialization: derive both downstream tables from the committed
+    # history instead of recomputing the bronze pipeline per output table.
+    history = spark.table(f"{silver}.fact_history")
+    total += write_df(spark, f"{silver}.fact_current", build_current(history))
+    total += write_df(spark, f"{silver}.period_index", build_index(history))
     return total
