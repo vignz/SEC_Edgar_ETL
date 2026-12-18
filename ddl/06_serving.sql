@@ -74,3 +74,12 @@ CREATE TABLE IF NOT EXISTS publish_log (
   published_at TIMESTAMP,
   manifest_id VARCHAR
 );
+
+CREATE TABLE IF NOT EXISTS publish_state (
+  ticker VARCHAR NOT NULL,
+  schema_version VARCHAR NOT NULL,
+  content_hash VARCHAR NOT NULL,
+  published_at TIMESTAMP,
+  manifest_id VARCHAR,
+  PRIMARY KEY (ticker, schema_version)
+);

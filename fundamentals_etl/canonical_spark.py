@@ -27,6 +27,7 @@ from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
 from . import canonical
+from .arrow_utils import frame
 
 
 def canonical_frame(facts_df: DataFrame, index_df: DataFrame, schema,
@@ -41,6 +42,7 @@ def canonical_frame(facts_df: DataFrame, index_df: DataFrame, schema,
                 .unionByName(index.withColumn("_kind", F.lit("index")),
                              allowMissingColumns=True))
     cols = [f.name for f in schema.fields]
+    dtypes = {f.name: f.dataType.simpleString() for f in schema.fields}
 
     def run(pdf: "pd.DataFrame") -> "pd.DataFrame":
         # Native types via JSON round-trip (numpy/Timestamp trap). ISO dates are
@@ -51,7 +53,9 @@ def canonical_frame(facts_df: DataFrame, index_df: DataFrame, schema,
             cik,
             [r for r in recs if r["_kind"] == "fact"],
             [r for r in recs if r["_kind"] == "index"])
-        return pd.DataFrame(rows, columns=cols)
+        # The kernel emits ISO date strings and possibly numeric strings; Arrow
+        # requires the declared types (date32/int/array<string>).
+        return frame(rows, cols, dtypes)
 
     return combined.groupBy("cik").applyInPandas(run, schema)
 

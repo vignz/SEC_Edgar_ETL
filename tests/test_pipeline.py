@@ -9,10 +9,12 @@ def test_dry_run_all_stages(tmp_path, monkeypatch):
     code = main(["--stage", "all", "--dry-run", "--run-id", "test-run"])
     assert code == 0
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert len(data) == 8
+    assert len(data) == 15
     assert {r["task"] for r in data} == {
-        "ingest", "bronze", "silver_facts", "canonical",
-        "notes", "governance", "gold", "publish",
+        "ingest", "bronze", "silver_facts", "dim_company", "canonical",
+        "notes", "governance", "cusip_map", "holding_13f", "gold",
+        "gold_summaries", "builder_inputs", "peer_baseline", "build",
+        "publish",
     }
     assert all(r["status"] == "success" for r in data)
 

@@ -1,8 +1,8 @@
-"""Pytest path setup for Phase 0 tooling.
+"""Pytest path setup.
 
-Ensures the repo root (for ``fundamentals_etl`` / ``tools``) and the tests
-directory (for sibling helpers like ``parity_utils``) are importable regardless
-of the caller's working directory. Idempotent; does not alter ETL behavior.
+Ensures the repo root (for ``fundamentals_etl`` / ``tools``) is importable
+regardless of the caller's working directory. Idempotent; does not alter ETL
+behavior.
 """
 
 import sys

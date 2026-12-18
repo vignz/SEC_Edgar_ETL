@@ -32,6 +32,14 @@ doc = resolve_document(
 ## T2 corpus diff
 
 ```powershell
+# Export the precomputed side from MotherDuck and diff it:
+uv run python scripts/validate_docs.py `
+  --database md:sec_serving `
+  --expected data/golden_docs `
+  --actual-out data/precomputed_docs `
+  --out data/parity_report.json
+
+# Or diff two already-exported directories:
 uv run python -m fundamentals_etl.jobs.databricks_parity `
   --expected data/golden_docs `
   --actual data/precomputed_docs `

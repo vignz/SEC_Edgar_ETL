@@ -49,6 +49,7 @@ def _bootstrap_secrets(dbutils=None):
     for env, scope, key in (
         ("SEC_USER_AGENT", "sec", "user_agent"),
         ("motherduck_token", "md", "writer_token"),
+        ("OPENFIGI_API_KEY", "openfigi", "api_key"),
     ):
         if os.getenv(env):
             continue

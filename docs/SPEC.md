@@ -283,6 +283,17 @@ Rules (port from `fin_signals.normalize_13f_dataframe`):
 - Exclude option rows (`PUTCALL` non-null); exclude 13F-NT.
 - `manager_name` comes from `COVERPAGE`, not `SUBMISSION`.
 
+**Silver frame vs. source map.** `form_type` and `other_manager` are
+bronze/provenance/filter inputs, **not** `silver.holding_13f` columns. The
+reference normalizer (`fin_signals.normalize_13f_dataframe`) emits
+`manager_name, manager_cik, report_period, filing_date, shares, value_usd,
+value_scale, cusip, title_of_class`; the module-6 views
+(`get_institutional_holders`, `get_institutional_buyers_sellers`,
+`institutional_signal`) consume only that frame. `form_type` is used to exclude
+13F-NT and prefer 13F-HR/A; `other_manager` is not read by those views. 13F is
+the declared **v2 (census)** area, so silver mirrors the reference frame plus
+`issuer_cik/source/data_as_of/is_gap_fill/is_provisional`.
+
 ### 3.6 OpenFIGI mapping
 
 - Endpoint: `POST https://api.openfigi.com/v3/mapping`, header `X-OPENFIGI-APIKEY`.
@@ -292,6 +303,15 @@ Rules (port from `fin_signals.normalize_13f_dataframe`):
 - Cache in `ref.cusip_map(cusip, ticker, cik, name, exchange, share_class, source, fetched_at, confidence)`.
 - Only query new CUSIPs; batch; backoff; filter equity/common-stock/ADR; handle multiple share classes; log unmapped high-value holdings.
 - Target-centric shortcut: extract the issuer’s CUSIP(s) from the 10-K/10-Q cover page and match 13F CUSIPs exactly; use OpenFIGI only for missing/ambiguous CUSIPs.
+
+**Bulk implementation.** The 13F bulk product carries no issuer CIK, and the
+bulk pipeline does not fetch 10-K/10-Q primary documents. Use the SEC-native
+equivalent of the shortcut: match `INFOTABLE.NAMEOFISSUER` to
+`bronze.submissions.name` with the reference issuer-token normalization
+(`_issuer_tokens` / `_issuer_name_matches`), accept only **unambiguous** CIK
+matches, and cache them as `ref.cusip_map.source='sec_name'`. OpenFIGI
+(CUSIP → ticker → CIK via `ref.company_ticker`) remains the fallback for
+CUSIPs that name matching cannot resolve.
 
 ### 3.7 Freshness overlay
 
@@ -400,10 +420,19 @@ CREATE TABLE IF NOT EXISTS ref.cusip_map (
   share_class STRING, source STRING, fetched_at TIMESTAMP, confidence DOUBLE
 ) USING DELTA;
 
+CREATE TABLE IF NOT EXISTS ref.company_ticker (
+  cik BIGINT, ticker STRING, exchange STRING, name STRING,
+  as_of DATE, source STRING, manifest_id STRING
+) USING DELTA;
+
 CREATE TABLE IF NOT EXISTS ref.builder_config (
   key STRING, value STRING, version STRING
 ) USING DELTA;
 ```
+
+`ref.company_ticker` is the weekly `company_tickers_exchange.json` index
+(SPEC §3.1/§3.6): the authoritative ticker → CIK leg for OpenFIGI and the
+ticker source for `silver.dim_company`.
 
 Seed `ref.tag_chain`/`ref.statement_field` from `fin_metrics.TAG_CHAINS` and `STATEMENT_FIELDS` with a small script; do not retype them. `ref.sector_profile` from `SECTOR_PROFILES`; `ref.peer_map` from the frozen LLM/curated sets.
 
@@ -419,7 +448,8 @@ CREATE TABLE IF NOT EXISTS bronze.cf_fact (
 
 CREATE TABLE IF NOT EXISTS bronze.submissions (
   cik BIGINT, name STRING, sic INT, fye STRING, tickers ARRAY<STRING>,
-  exchanges ARRAY<STRING>, filings ARRAY<STRUCT<...>>, manifest_id STRING
+  exchanges ARRAY<STRING>, filings ARRAY<STRUCT<...>>,
+  sic_description STRING, manifest_id STRING
 ) USING DELTA;
 
 CREATE TABLE IF NOT EXISTS bronze.filing (
@@ -465,7 +495,10 @@ CREATE TABLE IF NOT EXISTS silver.dim_company (
   exchange STRING, fiscal_year_end STRING, reporting_currency STRING,
   is_foreign_private_issuer BOOLEAN, cover_shares BIGINT,
   cover_shares_source STRING, adr_ratio STRING, is_active BOOLEAN,
-  valid_from DATE, valid_to DATE
+  valid_from DATE, valid_to DATE,
+  -- builder get_company_info() fields (SPEC 7); source-limited ones may be NULL
+  sic_description STRING, industry STRING, public_float DOUBLE,
+  description STRING, website STRING
 ) USING DELTA;
 
 CREATE TABLE IF NOT EXISTS silver.fact_history (
@@ -1034,7 +1067,11 @@ Phase 1 bridge: FSNDS `ren.shortname` selects the report; fetch only that R-file
 
 ### 10.5 OpenFIGI
 
-CUSIP→ticker→CIK; batch 100; cache; filter US equity; backoff; log unmapped. Target cover-page CUSIP is the cheapest exact match.
+CUSIP→ticker→CIK; batch 100; cache; filter US equity; backoff; log unmapped.
+Bulk implementation: SEC-native issuer-name matching against `submissions`
+first (unambiguous CIK matches, `source='sec_name'`), OpenFIGI fallback for the
+rest. A live 10-K/10-Q cover-page CUSIP fetch remains the target-centric option
+when primary documents are available.
 
 ### 10.6 Price
 

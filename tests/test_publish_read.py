@@ -1,10 +1,14 @@
+import tempfile
 from datetime import date, datetime
+from pathlib import Path
 
 import duckdb
+import pandas as pd
 import pytest
 
+from fundamentals_etl import publish
 from fundamentals_etl.build_docs import gold_doc_row
-from fundamentals_etl.publish import ensure_serving_tables, full_rebuild, publish_docs
+from fundamentals_etl.publish import ensure_serving_tables
 from fundamentals_etl.read_client import ServingReader, compute_freshness
 
 
@@ -56,9 +60,18 @@ def _con():
     return con
 
 
+def _publish(con, rows, *, full_rebuild=False):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "docs.parquet"
+        pd.DataFrame(rows, columns=publish.DOC_COLUMNS).to_parquet(
+            path, index=False)
+        return publish.publish_docs_parquet(
+            con, str(path), full_rebuild=full_rebuild)
+
+
 def test_publish_and_read_with_price_injection():
     con = _con()
-    assert publish_docs(con, [_row()]) == 1
+    assert _publish(con, [_row()]) == 1
     assert con.execute("SELECT COUNT(*) FROM fundamentals_doc").fetchone()[0] == 1
 
     reader = ServingReader(con)
@@ -81,7 +94,7 @@ def test_publish_and_read_with_price_injection():
 
 def test_reader_not_found_and_cache():
     con = _con()
-    publish_docs(con, [_row()])
+    _publish(con, [_row()])
     reader = ServingReader(con)
     assert reader.get("NOPE") is None
     first = reader.get("TST", price=10.0)
@@ -93,25 +106,24 @@ def test_reader_not_found_and_cache():
 
 def test_publish_changed_only_and_full_rebuild():
     con = _con()
-    assert publish_docs(con, [_row()]) == 1
-    assert publish_docs(con, [_row()]) == 0  # unchanged content hash
+    assert _publish(con, [_row()]) == 1
+    assert _publish(con, [_row()]) == 0  # unchanged content hash
 
     changed = _row()
     changed["content_hash"] = "different-hash"
-    assert publish_docs(con, [changed]) == 1
+    assert _publish(con, [changed]) == 1
     assert con.execute("SELECT COUNT(*) FROM fundamentals_doc").fetchone()[0] == 1
 
-    assert full_rebuild(con, [_row("A"), _row("B")]) == 2
+    assert _publish(con, [_row("A"), _row("B")], full_rebuild=True) == 2
     assert con.execute("SELECT COUNT(*) FROM fundamentals_doc").fetchone()[0] == 2
 
 
-def test_failed_publish_leaves_prior_rows():
+def test_invalid_document_is_skipped_and_prior_rows_remain():
     con = _con()
-    publish_docs(con, [_row()])
+    _publish(con, [_row()])
     bad = _row("BAD")
     bad["built_at"] = None
-    with pytest.raises(Exception):
-        publish_docs(con, [bad])
+    assert _publish(con, [bad]) == 0
     assert con.execute("SELECT COUNT(*) FROM fundamentals_doc").fetchone()[0] == 1
     assert con.execute(
         "SELECT COUNT(*) FROM fundamentals_doc WHERE ticker='BAD'"

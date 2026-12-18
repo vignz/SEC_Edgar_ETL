@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS bronze.submissions (
   tickers ARRAY<STRING>,
   exchanges ARRAY<STRING>,
   filings_json STRING,
+  sic_description STRING,
   manifest_id STRING
 ) USING DELTA;
 

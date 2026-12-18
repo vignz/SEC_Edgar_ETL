@@ -47,18 +47,17 @@ SEC_Edgar_ETL/
     config.py, ddl.py, schemas.py, bronze.py,
     silver_facts.py, canonical.py, notes.py, governance.py,
     gold.py, builder_adapter.py, build_docs.py,
-    publish.py, read_client.py, parity.py, ops.py
+    publish.py, read_client.py, ops.py
     sources/
       http.py, manifest.py, index.py, ingest.py,
       sec_bulk.py, fsds.py, fsnds.py, insider.py, f13.py
     jobs/
-      probe_env.py, ingest_sources.py, databricks_pipeline.py,
-      databricks_parity.py
+      ingest_sources.py, databricks_pipeline.py
   tests/
-    test_probe, test_ddl, test_ddl_sql, test_seeds, test_ingest,
+    test_ddl, test_ddl_sql, test_seeds, test_ingest,
     test_bronze, test_silver_facts, test_canonical, test_notes,
     test_governance, test_gold, test_build_docs, test_publish_read,
-    test_ops, test_pipeline, test_parity
+    test_ops, test_pipeline
 ```
 
 ### Old agent repo
@@ -74,10 +73,10 @@ SEC_Edgar_ETL/
 
 | Phase | Status | Notes |
 |---|---|---|
-| P0 probe | Done | `probe_env.py` local + optional SEC/MotherDuck checks. Databricks Python is 3.12.3; reference imports work. |
+| P0 probe | Removed | Probe tooling was removed from the repository. Databricks Python is 3.12.3; reference imports work. |
 | P1 DDL/seeds | Done | DDL applies after the comment-aware splitter fix; ref seed CSVs generated but **not loaded into Delta**. |
 | P2 ingest | Done | Conditional GET, sha256, zip validation, manifest. Live index resolution verified; live ticker conditional GET verified (`downloaded` → `not_modified`). Full 3 GB bulk download not run. |
-| P3 bronze parse | Done | Explicit schemas + streaming parsers for companyfacts, submissions, FSDS, FSNDS, insider, 13F. `write_bronze` batches 50k. Smoke-tested on real FSDS/FSNDS/insider/13F. |
+| P3 bronze parse | Done | Explicit schemas + Spark parsers for companyfacts, submissions, FSDS, FSNDS, insider, 13F. Smoke-tested on real FSDS/FSNDS/insider/13F. |
 | P4 silver facts | Done | `fact_history`, `fact_current` (AMBIGUOUS_TAG), `period_index`, 52/53-week and 16-week-Q4 classification. Smoke-tested on real FSDS sample. |
 | P5 canonical | Done | Reuses reference tag chains/derivers; annual + quarterly; QTD/YTD filtering. Smoke-tested on real AMD FSDS rows. |
 | P6 notes | Done | FSNDS report frames, segment/debt/dilution/going-concern. Real smoke found many filings with text-only tables; full parity not run. |
@@ -153,17 +152,26 @@ Deploy created 3 jobs. **No job has been run.**
 Ranked by what blocks a real end-to-end run:
 
 1. **Job runtime environment**: no `PYTHONPATH`, `SEC_USER_AGENT`, or `motherduck_token`; use a wheel task or cluster `spark_env_vars`.
-2. **Full bronze memory**: `databricks_pipeline._bronze` uses `_write` which materializes all rows. Full companyfacts/FSDS/13F can OOM. Use `bronze.write_bronze` per table.
-3. **No `dim_company`**: ticker mapping is currently `str(cik)` in the gold stage.
+2. **Bronze is Spark-only**: the per-archive Python streamers were removed; `_bronze` always calls `spark_bronze.run`.
+3. **`dim_company` implemented (2026-12-14)**: `fundamentals_etl/dim_company.py` + `--stage dim_company`, fed by `ref.company_ticker` (weekly ticker index) and bronze submissions/dei facts. Requires migrations 003-005 and a `--source tickers` bronze run; gold falls back to `str(cik)` until the dimension is populated.
 4. **No incremental change detection**: daily job would reprocess all CIKs.
 5. **No `gold.builder_inputs`**: P9 cannot build real docs without ratios/growth/quarterly/peers/checks/alerts/valuation/notes.
-6. **No `build` stage**: `gold.fundamentals_doc` is never written.
-7. **Partial gold**: only `metrics_annual` and `metrics_latest_quarter`; no peers/checks/alerts/summaries.
-8. **13F silver unwired**: `silver.holding_13f` empty; `holding_rows` is list-based, not Spark-scale.
+6. **`build` stage implemented (2026-12-15, Phase 5)**: `fundamentals_etl/build_stage.py` + `--stage build` writes `gold.fundamentals_doc` per ticker from `gold.builder_inputs` + Phase 3 summaries + `dim_company` via the frozen `build_fundamentals_v1`; content hash is stable across build clocks.
+   - Fixed (2026-12-17): `build_stage` read the dimension ticker as `d_ticker`, but the dim frame aliases it as `ticker`, so every document was built with a NULL ticker and could not publish. Readers now use `ticker`; `build_docs` and publish produce ticker-bearing documents.
+7. **Gold completion**: `metrics_annual`/`metrics_latest_quarter`, `insider_summary`/`inst_13f_summary`, `builder_inputs`, `peer_baseline`, and `fundamentals_doc` are written. Peer comparison/percentiles use `ref.peer_map`; full peer check flags remain a build-stage parity item.
+   - Phase A (2026-12-16): `--stage gold` uses `gold_metrics_spark` — one shuffle and one Arrow group per CIK calling the frozen `metrics_annual_rows`/`metrics_latest_quarter_row` kernels, with atomic overwrite instead of the per-CIK append loop (no hidden 100k cap).
+   - Phase B (2026-12-16): `gold_summaries_spark` builds `gold.insider_summary` with `groupBy("cik").applyInPandas` over `silver.insider_txn` left-joined to the universe, instead of collecting the whole insider table and universe to the driver. Full `silver.insider_txn` rows are reconstructed in DDL order so `open_market_json` is byte-compatible.
+   - Phase C (2026-12-16): `peer_baseline_spark` regroups the per-CIK snapshot frame by `sic_group` and runs the frozen `gold.peer_baseline_rows` kernel once per SIC under Arrow, replacing the driver collect; pandas quantile interpolation is unchanged.
+   - Phase D (2026-12-16): `builder_inputs._peer_inputs` resolves only the `ref.peer_map` peer tickers through `dim_company` (broadcast join), computes their snapshots with one Arrow group per peer ticker, and collects only that small snapshot map. The all-`dim_company` collect and two Spark queries per peer are removed.
+   - Phase E (2026-12-16): removed the silent sub-stage catches in `gold_summaries` (13F) and `builder_inputs` (13F summary join); missing tables/UDF failures now fail the task. Added empty-input guards so gold stages do not overwrite good tables when their universe/snapshot set is empty. `build` and `builder_inputs` count per-entity failures (best-effort Spark accumulator) and fail above 5% (min 10).
+   - Phase F (2026-12-16): `publish_docs` and `_publish_table` consume streams (Spark `toLocalIterator` → DuckDB `executemany` batches) instead of whole-table driver collects. Staging and the final delete/insert swap are unchanged, so `metrics_annual` still replaces all periods for each staged ticker atomically.
+   - Phase G (2026-12-16): `gold_summaries` and `peer_baseline` no longer depend on `gold_metrics`/`builder_inputs`; they run in parallel with the independent gold tasks. `publish` explicitly depends on `gold_metrics`, `build_docs`, and `peer_baseline`.
+8. **13F silver implemented (2026-12-15)**: Phase 1 is `fundamentals_etl/holding_13f_spark.py` + `--stage holding_13f`, a per-manager Arrow port of the frozen `governance.holding_rows` (13F-NT/option exclusion, latest-amendment dedupe, CUSIP aggregation, value scale, provisional flag). Phase 2 is `--stage cusip_map` (`fundamentals_etl/cusip_map_spark.py`, `sources/sec_names.py`, `sources/openfigi.py`): 13F `NAMEOFISSUER` is matched to `bronze.submissions.name` with a distributed **broadcast join** on a canonical core-token key plus the exact reference token predicate (unambiguous matches cached as `source='sec_name'`); remaining new CUSIPs go to OpenFIGI -> `ref.company_ticker` -> `ref.cusip_map` (batched with backoff). No-op without the `openfigi/api_key` secret still writes SEC-name matches. Unmapped CUSIPs are cached with `cik` NULL and logged.
 9. **Exact quarterly/TTM dict** missing; P8 latest-quarter JSON is not the builder's exact `get_quarterly_update` shape.
 10. **Alerts/summaries are simplified**, not full reference parity.
-11. **Publish publishes only docs**; no company/metrics/peer_baseline publisher. Adds `publish` task but docs empty.
-12. **No T2 corpus diff or shadow run.**
+11. **Publish complete (2026-12-15, Phase 6)**: docs are changed-only; `company`, `metrics_annual`, and `peer_baseline` are staged and swapped atomically in MotherDuck (`publish.py`), with `publish_log`/`publish_state`. `peer_baseline` publishes only when `gold.peer_baseline` has rows; the baseline producer remains (see item 5).
+    - The publish path has Spark write each serving table to run-scoped Parquet under the raw Volume, then DuckDB/MotherDuck bulk-loads it with one set-based `INSERT … SELECT FROM read_parquet(...)` per table (Phase F). `connect_motherduck` creates the named `md:` database if it is missing, and the publish stage calls `ensure_serving_tables` so all serving tables exist before any swap. `altman_z_score` is not in the frozen 126-metric gold inventory and is published as NULL.
+12. **T2 corpus diff/shadow not yet run.** The repository-level parity tooling was removed; run the corpus diff and two-week shadow externally.
 13. **Agent integration not done**: old `tools/stmt_analysis_tool.py` does not yet call `ServingReader` / `FUNDAMENTALS_SOURCE`.
 
 ---
@@ -175,22 +183,45 @@ Ranked by what blocks a real end-to-end run:
    - Verify `sec` catalog and DDL; clean stray default-catalog objects if present.
    - Fix job runtime: wheel task or `spark_env_vars`; verify `SEC_USER_AGENT` and `motherduck_token`.
 2. **Bronze**
-   - Replace `_write` with `write_bronze` in `_bronze`.
    - Run full companyfacts/submissions/FSDS/FSNDS/insider/13F.
 3. **Company dimension**
-   - Add `silver.dim_company` from submissions/tickers/cover shares.
+   - Done (2026-12-14): `fundamentals_etl/dim_company.py`, `--stage dim_company`,
+     and `ref.company_ticker` from `company_tickers_exchange.json`.
+   - Deploy: apply migrations 003-005, run `--stage bronze --source tickers`,
+     then `--stage dim_company` (gold now joins the dimension for tickers).
 4. **Silver completion**
-   - 13F Spark path → `silver.holding_13f`.
+   - Done (2026-12-15): 13F Spark path → `silver.holding_13f`; then
+     `--stage cusip_map` (OpenFIGI + `ref.company_ticker`) fills
+     `ref.cusip_map` and a re-run of `holding_13f` fills `issuer_cik`.
+     Without the `openfigi/api_key` secret the mapping stage no-ops.
    - Pass cover shares/net income/diluted to notes.
    - Sector context into canonical.
    - Incremental changed-CIK checkpoint.
 5. **Gold completion**
-   - Build `gold.builder_inputs` with exact quarterly/TTM, peers, checks, alerts, summaries, valuation, notes.
+   - Done (2026-12-15, Phase 3): `fundamentals_etl/gold_summaries_spark.py` +
+     `--stage gold_summaries` writes `gold.insider_summary` and
+     `gold.inst_13f_summary` for the canonical CIK universe (13F holders/flow/
+     signal/gate_basis; empty issuers get no-activity/insufficient-coverage).
+   - Phase 4a done (2026-12-15): `fundamentals_etl/builder_inputs.py` +
+     `--stage builder_inputs` writes `gold.builder_inputs` (reconstructed
+     PeriodMetrics series, ratios, growth, benchmarks, checks, alerts,
+     valuation basis, insider frame, 13F holders/flow, notes, and seeded
+     `ref.peer_map` peers).
+   - Phase 4b done (2026-12-15): exact `get_quarterly_update` port
+     (YTD/quarter differencing, EPS, balance, net_debt, TTM flows/ratios,
+     PRIOR_BASE_DISTORTED) and peer scale-mismatch exclusion
+     (revenue >10x / <0.1x). Peer check flags (`last_peer_checks*`) remain a
+     build-stage concern.
+   - Phase 7: `fundamentals_etl/peer_baseline_spark.py` + `--stage
+     peer_baseline` writes `gold.peer_baseline` (p10..p90 by 2-digit SIC).
    - Write peer map/baseline.
 6. **Build/publish**
-   - Add `--stage build`; write `gold.fundamentals_doc`.
-   - Add build/publish tasks to `gold_serving_etl`; publish after build.
-   - Publish company/metrics/peer_baseline too.
+   - Done (2026-12-15, Phases 5-7): `--stage build` + `build_docs` write
+     `gold.fundamentals_doc`; `peer_baseline` writes the SIC percentile
+     baselines; `publish` stages/swaps docs, company, metrics_annual, and
+     peer_baseline.
+   - Remaining: T2 corpus diff and two-week shadow validation (the parity
+     tooling was removed from the repository; run these externally).
 7. **Validation**
    - 20-CIK end-to-end.
    - T2 corpus diff (zero unexplained).
@@ -248,12 +279,11 @@ uv run python seeds/seed_ref.py --out seeds/out --version v1
 
 ## 9. Important code contracts
 
-- `fundamentals_etl.publish.publish_docs(con, rows, full_rebuild=False)` — stage + swap; expects rows from `gold_doc_row`.
+- `fundamentals_etl.publish.publish_docs_parquet(con, pattern, full_rebuild=False)` — bulk stage + swap from Spark-written Parquet.
 - `fundamentals_etl.read_client.ServingReader(con).get(ticker, price=...)` — one-row read; merges sections; injects price/freshness.
 - `fundamentals_etl.build_docs.build_fundamentals_v1(GoldInputs, ...)` — reference builder with deterministic clock.
 - `fundamentals_etl.builder_adapter.GoldInputs` — all precomputed accessor inputs. Add `valuation_basis` for read-time multiples.
 - `fundamentals_etl.gold.GOLD_METRIC_COLUMNS` — 126 metrics.
-- `fundamentals_etl.parity.resolve_document(...)` — `live|precomputed|shadow`.
 
 ---
 

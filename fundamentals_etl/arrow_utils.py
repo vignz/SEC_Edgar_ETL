@@ -10,6 +10,7 @@ match the Spark schema.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, Iterable, List, Mapping
 
 import pandas as pd
@@ -23,7 +24,17 @@ _ARROW_TYPES = {
     "date": pa.date32(),
     "timestamp": pa.timestamp("us"),
     "boolean": pa.bool_(),
+    "array<string>": pa.list_(pa.string()),
 }
+
+
+def _string_list(value: Any):
+    """Normalize a list column cell; pandas uses None/NaN/pd.NA for missing."""
+    if value is None or value is pd.NA:
+        return None
+    if isinstance(value, float) and math.isnan(value):
+        return None
+    return [str(v) for v in value]
 
 
 def frame(rows: Iterable[Dict[str, Any]], columns: List[str],
@@ -47,6 +58,8 @@ def frame(rows: Iterable[Dict[str, Any]], columns: List[str],
             values = pd.to_numeric(values, errors="coerce").astype("Int64")
         elif dtype == "boolean":
             values = values.astype("boolean")
+        elif dtype == "array<string>":
+            values = values.apply(_string_list)
         else:
             values = values.astype("string")
         arrow = pa.array(values, type=_ARROW_TYPES.get(dtype, pa.string()),

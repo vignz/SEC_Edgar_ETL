@@ -54,6 +54,18 @@ CREATE TABLE IF NOT EXISTS ref.cusip_map (
   confidence DOUBLE
 ) USING DELTA;
 
+CREATE TABLE IF NOT EXISTS ref.company_ticker (
+  cik BIGINT,
+  ticker STRING,
+  exchange STRING,
+  name STRING,
+  as_of DATE,
+  source STRING,
+  manifest_id STRING
+) USING DELTA;
+-- Ticker <-> CIK <-> exchange from the weekly company_tickers_exchange.json.
+-- Authoritative for the OpenFIGI chain (SPEC 3.6) and dim_company.
+
 CREATE TABLE IF NOT EXISTS ref.builder_config (
   key STRING,
   value STRING,

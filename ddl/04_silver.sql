@@ -21,7 +21,12 @@ CREATE TABLE IF NOT EXISTS silver.dim_company (
   adr_ratio STRING,
   is_active BOOLEAN,
   valid_from DATE,
-  valid_to DATE
+  valid_to DATE,
+  sic_description STRING,
+  industry STRING,
+  public_float DOUBLE,
+  description STRING,
+  website STRING
 ) USING DELTA;
 
 CREATE TABLE IF NOT EXISTS silver.fact_history (

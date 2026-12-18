@@ -21,17 +21,16 @@ variables:
     default: sec
   raw_dir:
     default: /Volumes/sec/bronze/raw
-  bronze_engine:
-    description: raw_bronze_etl engine (spark = distributed, python = streamers)
-    default: spark
   etl_wheel:
     description: >
-      Project wheel (fundamentals_etl + tools.Stmt_Analysis) uploaded to a UC
-      Volume so executors can import the kernels for the Arrow phases. Build
-      with `uv build --wheel`, then upload:
-      databricks fs cp dist/sec_edgar_etl-0.1.0-py3-none-any.whl
-      /Volumes/sec/bronze/raw/wheels/sec_edgar_etl-0.1.0-py3-none-any.whl
-    default: /Volumes/sec/bronze/raw/wheels/sec_edgar_etl-0.1.1-py3-none-any.whl
+      Project wheel filename (fundamentals_etl + tools.Stmt_Analysis). It is
+      staged under wheels/ so `bundle deploy` syncs it to workspace files;
+      serverless environment installs read it from
+      ${workspace.file_path}/wheels/. Serverless library installation cannot
+      reliably read a /Volumes path (ERROR_NO_SUCH_FILE_OR_DIRECTORY), so the
+      wheel must be a workspace file. scripts/deploy.ps1 rebuilds and stages
+      it, and fails if this version does not match pyproject.toml's build.
+    default: sec_edgar_etl-0.1.1-py3-none-any.whl
 
 resources:
   jobs:
@@ -90,9 +89,7 @@ resources:
               - "companyfacts"
               - "--raw-dir"
               - "${var.raw_dir}"
-              - "--engine"
-              - "${var.bronze_engine}"
-          
+                        
         - task_key: bronze_submissions
           depends_on: [{task_key: ingest}]
           environment_key: default
@@ -106,9 +103,22 @@ resources:
               - "submissions"
               - "--raw-dir"
               - "${var.raw_dir}"
-              - "--engine"
-              - "${var.bronze_engine}"
-          
+                        
+        - task_key: bronze_tickers
+          depends_on: [{task_key: ingest}]
+          environment_key: default
+          environment_variables_key: runtime_env
+          spark_python_task:
+            python_file: run_pipeline.py
+            # Weekly ticker <-> CIK index -> ref.company_ticker (SPEC 3.6).
+            parameters:
+              - "--stage"
+              - "bronze"
+              - "--source"
+              - "tickers"
+              - "--raw-dir"
+              - "${var.raw_dir}"
+              
         - task_key: bronze_fsds
           depends_on: [{task_key: ingest}]
           environment_key: default
@@ -122,9 +132,7 @@ resources:
               - "fsds"
               - "--raw-dir"
               - "${var.raw_dir}"
-              - "--engine"
-              - "${var.bronze_engine}"
-          
+                        
         - task_key: bronze_fsnds
           depends_on: [{task_key: ingest}]
           environment_key: default
@@ -138,9 +146,7 @@ resources:
               - "fsnds"
               - "--raw-dir"
               - "${var.raw_dir}"
-              - "--engine"
-              - "${var.bronze_engine}"
-          
+                        
         - task_key: bronze_insider
           depends_on: [{task_key: ingest}]
           environment_key: default
@@ -154,9 +160,7 @@ resources:
               - "insider"
               - "--raw-dir"
               - "${var.raw_dir}"
-              - "--engine"
-              - "${var.bronze_engine}"
-          
+                        
         - task_key: bronze_f13
           depends_on: [{task_key: ingest}]
           environment_key: default
@@ -170,166 +174,7 @@ resources:
               - "f13"
               - "--raw-dir"
               - "${var.raw_dir}"
-              - "--engine"
-              - "${var.bronze_engine}"
-          
-    # ── 1b. Raw + bronze, sharded Python fallback ─────────────────────
-    # Use this job if the Spark engine is unavailable. Every task runs the
-    # original single-process parsers; companyfacts/submissions are split
-    # into 8 stable member shards. Shards append to the same Delta tables
-    # concurrently; Delta allows append-only concurrency, but a retry after
-    # a partial shard can duplicate rows (same as the single-task path).
-    raw_bronze_python_etl:
-      name: sec-raw-bronze-python-${bundle.target}
-      max_concurrent_runs: 1
-      timeout_seconds: 21600
-      environments:
-        - environment_key: default
-          spec:
-            environment_version: "6"
-            dependencies:
-              # Core packages: RANGES so pip uses the runtime's immutable-
-              # constrained versions (serverless Python 3.12). duckdb is not a
-              # core package, so pin it. The ETL code runs from the bundle-synced
-              # Workspace files (run_pipeline.py adds them to sys.path; PYTHONPATH
-              # is set), so NO wheel dependency is needed for the driver stages.
-              # Phase 4 applyInPandas executors will need the wheel + Volume read
-              # access granted to the compute identity.
-              - duckdb==2.0.1
-              - pandas>=2.0.0
-              - numpy>=1.24.0
-              - pyarrow>=15.0.0
-              - requests>=2.31.0
-      environment_variables:
-        - environment_variables_key: runtime_env
-          spec:
-            variables:
-              SEC_CATALOG: "${var.catalog}"
-              PYTHONPATH: "${workspace.file_path}"
-      tasks:
-        - task_key: ingest
-          environment_key: default
-          environment_variables_key: runtime_env
-          spark_python_task:
-            python_file: run_pipeline.py
-            parameters:
-              - "--stage"
-              - "ingest"
-              - "--dest"
-              - "${var.raw_dir}"
-              - "--manifest"
-              - "${var.raw_dir}/manifest.json"
-
-        - task_key: bronze_companyfacts_shards
-          depends_on: [{task_key: ingest}]
-          for_each_task:
-            inputs: '["0/8","1/8","2/8","3/8","4/8","5/8","6/8","7/8"]'
-            concurrency: 8
-            task:
-              task_key: companyfacts_shard
-              environment_key: default
-              environment_variables_key: runtime_env
-              spark_python_task:
-                python_file: run_pipeline.py
-                parameters:
-                  - "--stage"
-                  - "bronze"
-                  - "--engine"
-                  - "python"
-                  - "--source"
-                  - "companyfacts"
-                  - "--shard"
-                  - "{{input}}"
-                  - "--raw-dir"
-                  - "${var.raw_dir}"
-
-        - task_key: bronze_submissions_shards
-          depends_on: [{task_key: ingest}]
-          for_each_task:
-            inputs: '["0/8","1/8","2/8","3/8","4/8","5/8","6/8","7/8"]'
-            concurrency: 8
-            task:
-              task_key: submissions_shard
-              environment_key: default
-              environment_variables_key: runtime_env
-              spark_python_task:
-                python_file: run_pipeline.py
-                parameters:
-                  - "--stage"
-                  - "bronze"
-                  - "--engine"
-                  - "python"
-                  - "--source"
-                  - "submissions"
-                  - "--shard"
-                  - "{{input}}"
-                  - "--raw-dir"
-                  - "${var.raw_dir}"
-
-        - task_key: bronze_fsds
-          depends_on: [{task_key: ingest}]
-          environment_key: default
-          environment_variables_key: runtime_env
-          spark_python_task:
-            python_file: run_pipeline.py
-            parameters:
-              - "--stage"
-              - "bronze"
-              - "--engine"
-              - "python"
-              - "--source"
-              - "fsds"
-              - "--raw-dir"
-              - "${var.raw_dir}"
-
-        - task_key: bronze_fsnds
-          depends_on: [{task_key: ingest}]
-          environment_key: default
-          environment_variables_key: runtime_env
-          spark_python_task:
-            python_file: run_pipeline.py
-            parameters:
-              - "--stage"
-              - "bronze"
-              - "--engine"
-              - "python"
-              - "--source"
-              - "fsnds"
-              - "--raw-dir"
-              - "${var.raw_dir}"
-
-        - task_key: bronze_insider
-          depends_on: [{task_key: ingest}]
-          environment_key: default
-          environment_variables_key: runtime_env
-          spark_python_task:
-            python_file: run_pipeline.py
-            parameters:
-              - "--stage"
-              - "bronze"
-              - "--engine"
-              - "python"
-              - "--source"
-              - "insider"
-              - "--raw-dir"
-              - "${var.raw_dir}"
-
-        - task_key: bronze_f13
-          depends_on: [{task_key: ingest}]
-          environment_key: default
-          environment_variables_key: runtime_env
-          spark_python_task:
-            python_file: run_pipeline.py
-            parameters:
-              - "--stage"
-              - "bronze"
-              - "--engine"
-              - "python"
-              - "--source"
-              - "f13"
-              - "--raw-dir"
-              - "${var.raw_dir}"
-
+                        
     # ── 2. Silver ──────────────────────────────────────────────────────
     silver_etl:
       name: sec-silver-${bundle.target}
@@ -342,12 +187,14 @@ resources:
             dependencies:
               # Project wheel (fundamentals_etl + tools.Stmt_Analysis). The
               # driver stages run from the bundle-synced Workspace files
-              # (run_pipeline.py puts them on sys.path), but the Phase 4
-              # canonical applyInPandas UDFs execute on server-side workers,
-              # which only see this environment. scripts/deploy.ps1 rebuilds
-              # the wheel from the working tree and uploads it to this path
-              # before `bundle deploy`; a stale wheel means stale UDF code.
-              - "${var.etl_wheel}"
+              # (run_pipeline.py puts them on sys.path), but the Phase 3-5
+              # applyInPandas UDFs execute on server-side workers, which only
+              # see this environment. The wheel is staged under wheels/ and
+              # synced by `bundle deploy`; installing from workspace files
+              # avoids the serverless library installer's /Volumes access
+              # failure. scripts/deploy.ps1 rebuilds/stages it, so a stale
+              # wheel means stale UDF code.
+              - "${workspace.file_path}/wheels/${var.etl_wheel}"
               # Core packages: RANGES so pip uses the runtime's immutable-
               # constrained versions (serverless Python 3.12). duckdb is not a
               # core package, so pin it.
@@ -371,8 +218,17 @@ resources:
             # Native Spark engine (Phase 3): one broadcast join + window
             # shuffles instead of the per-CIK Python oracle loop, which scans
             # bronze.fsds_num once per company (O(CIKs x facts)).
-            parameters: ["--stage", "silver_facts", "--silver-engine", "spark"]
+            parameters: ["--stage", "silver_facts"]
           
+        - task_key: dim_company
+          environment_key: default
+          environment_variables_key: runtime_env
+          spark_python_task:
+            python_file: run_pipeline.py
+            # SPEC §7 company dimension: bronze.submissions + dei facts +
+            # ref.company_ticker -> silver.dim_company.
+            parameters: ["--stage", "dim_company"]
+
         - task_key: canonical
           depends_on: [{task_key: silver_facts}]
           environment_key: default
@@ -381,7 +237,7 @@ resources:
             python_file: run_pipeline.py
             # Phase 4: Arrow groupBy("cik").applyInPandas instead of the
             # per-CIK Python oracle loop (one driver collect per company).
-            parameters: ["--stage", "canonical", "--canonical-engine", "spark"]
+            parameters: ["--stage", "canonical"]
           
         - task_key: notes
           depends_on: [{task_key: silver_facts}]
@@ -391,7 +247,7 @@ resources:
             python_file: run_pipeline.py
             # Phase 5: Arrow applyInPandas per accession instead of the
             # per-adsh driver loop (one scan per FSNDS table per filing).
-            parameters: ["--stage", "notes", "--notes-engine", "spark"]
+            parameters: ["--stage", "notes"]
           
         - task_key: insider
           depends_on: [{task_key: silver_facts}]
@@ -401,12 +257,27 @@ resources:
             python_file: run_pipeline.py
             # Phase 5: Arrow applyInPandas per issuer CIK instead of the
             # per-CIK driver loop (3 accession-IN scans per issuer).
-            parameters: ["--stage", "governance", "--governance-engine", "spark"]
+            parameters: ["--stage", "governance"]
           
-        # 13F silver is NOT wired: the current governance stage handles
-        # insider only. Add a full-scale Spark task after holding_rows is
-        # replaced with a partitioned implementation.
-        # - task_key: f13_holdings ...
+        - task_key: cusip_map
+          environment_key: default
+          environment_variables_key: runtime_env
+          spark_python_task:
+            python_file: run_pipeline.py
+            # Phase 2: 13F issuer names -> bronze.submissions CIKs (SEC-native),
+            # then OpenFIGI -> ref.company_ticker for the remainder ->
+            # ref.cusip_map. OpenFIGI is skipped when its key is absent.
+            parameters: ["--stage", "cusip_map"]
+
+        - task_key: f13_holdings
+          depends_on: [{task_key: cusip_map}]
+          environment_key: default
+          environment_variables_key: runtime_env
+          spark_python_task:
+            python_file: run_pipeline.py
+            # Phase 1: bulk 13F census -> silver.holding_13f (per-manager
+            # Arrow port). issuer_cik is filled from ref.cusip_map.
+            parameters: ["--stage", "holding_13f"]
 
     # ── 3. Gold + MotherDuck ───────────────────────────────────────────
     gold_serving_etl:
@@ -418,13 +289,13 @@ resources:
           spec:
             environment_version: "6"
             dependencies:
+              # Project wheel: the Phase 3 gold_summaries 13F UDFs run on
+              # server-side workers, which only see this environment. Staged
+              # under wheels/ and synced by `bundle deploy` (deploy.ps1).
+              - "${workspace.file_path}/wheels/${var.etl_wheel}"
               # Core packages: RANGES so pip uses the runtime's immutable-
               # constrained versions (serverless Python 3.12). duckdb is not a
-              # core package, so pin it. The ETL code runs from the bundle-synced
-              # Workspace files (run_pipeline.py adds them to sys.path; PYTHONPATH
-              # is set), so NO wheel dependency is needed for the driver stages.
-              # Phase 4 applyInPandas executors will need the wheel + Volume read
-              # access granted to the compute identity.
+              # core package, so pin it.
               - duckdb==2.0.1
               - pandas>=2.0.0
               - numpy>=1.24.0
@@ -442,21 +313,59 @@ resources:
           environment_variables_key: runtime_env
           spark_python_task:
             python_file: run_pipeline.py
+            # Phase A: one shuffle + one Arrow group per CIK calling the
+            # frozen metrics kernels; overwrites both tables atomically.
             parameters: ["--stage", "gold"]
-          
-        # MISSING: builder_inputs, peers, checks, alerts, summaries.
-        # MISSING: build_docs writes gold.fundamentals_doc.
-        # These tasks must be added after P8/P9 wiring:
-        # - task_key: builder_inputs ...
-        # - task_key: build_docs ...
-        #   parameters: ["--stage", "build"]
 
-        - task_key: publish
-          depends_on: [{task_key: gold_metrics}]
+        - task_key: gold_summaries
+          # Independent of gold_metrics (both read silver); run in parallel.
           environment_key: default
           environment_variables_key: runtime_env
           spark_python_task:
             python_file: run_pipeline.py
-            parameters: ["--stage", "publish", "--database", "sec_serving"]
+            # Phase 3: gold.insider_summary + gold.inst_13f_summary for the
+            # canonical CIK universe (per-issuer Arrow for 13F holders/flow).
+            parameters: ["--stage", "gold_summaries"]
+
+        - task_key: builder_inputs
+          depends_on: [{task_key: gold_summaries}]
+          environment_key: default
+          environment_variables_key: runtime_env
+          spark_python_task:
+            python_file: run_pipeline.py
+            # Phase 4a: reconstruct PeriodMetrics per CIK and write
+            # gold.builder_inputs (ratios/growth/checks/alerts/valuation/
+            # insider/13F/notes/peers). Exact quarterly pending Phase 4b.
+            parameters: ["--stage", "builder_inputs"]
+
+        - task_key: peer_baseline
+          # Reads silver only; runs in parallel with summaries/builder/build.
+          environment_key: default
+          environment_variables_key: runtime_env
+          spark_python_task:
+            python_file: run_pipeline.py
+            # Phase 7: latest annual snapshots -> p10..p90 by 2-digit SIC.
+            parameters: ["--stage", "peer_baseline"]
+
+        - task_key: build_docs
+          depends_on: [{task_key: builder_inputs}]
+          environment_key: default
+          environment_variables_key: runtime_env
+          spark_python_task:
+            python_file: run_pipeline.py
+            # Phase 5: builder_inputs + Phase 3 summaries + dim_company ->
+            # build_fundamentals_v1 -> gold.fundamentals_doc (one row/ticker).
+            parameters: ["--stage", "build"]
+
+        - task_key: publish
+          depends_on:
+            - {task_key: gold_metrics}
+            - {task_key: build_docs}
+            - {task_key: peer_baseline}
+          environment_key: default
+          environment_variables_key: runtime_env
+          spark_python_task:
+            python_file: run_pipeline.py
+            parameters: ["--stage", "publish", "--database", "md:sec_serving"]
           # MotherDuck token must be supplied by the job environment or a
           # secret-backed environment variable. Do not hard-code it here.

@@ -11,7 +11,7 @@ import json
 import math
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, time
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import pandas as pd
@@ -20,7 +20,10 @@ import pandas as pd
 # avoids the circular-import path when fin_checks is imported directly first.
 from tools.Stmt_Analysis.fin_metrics import EQUITY_BASE_RATIO_NAMES, PeriodMetrics
 from tools.Stmt_Analysis.fin_checks import checks_report_block
-from tools.Stmt_Analysis.fin_signals import institutional_signal
+from tools.Stmt_Analysis.fin_signals import (
+    institutional_signal,
+    reliable_13f_periods,
+)
 
 Row = Dict[str, Any]
 
@@ -584,11 +587,62 @@ def insider_summary(rows: Sequence[Row]) -> Dict[str, Any]:
     }
 
 
+def _now_dt(now: Any) -> datetime:
+    """Coerce None/date/datetime/ISO to a naive datetime for the kernels."""
+    if now is None:
+        return datetime.now()
+    if isinstance(now, datetime):
+        return now
+    if isinstance(now, date):
+        return datetime.combine(now, time.min)
+    try:
+        return pd.to_datetime(now).to_pydatetime()
+    except Exception:
+        return datetime.now()
+
+
+def _as_date(value: Any) -> Optional[date]:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        return pd.to_datetime(value).date()
+    except Exception:
+        return None
+
+
+def _iso(value: Any) -> Optional[str]:
+    d = _as_date(value)
+    return d.isoformat() if d else None
+
+
+def _raw_13f_value(row: Row) -> Optional[float]:
+    """Undo the silver value_scale so normalize_13f_dataframe re-applies it.
+
+    Silver stores ``value_usd`` already scaled. institutional_signal()
+    normalizes by report period, so hand it the pre-scale value.
+    """
+    value = row.get("value_usd")
+    if row.get("value_scale") == "thousands" and value is not None:
+        return float(value) / 1000.0
+    return value
+
+
 def inst_13f_summary(rows: Sequence[Row], *, now: Optional[date] = None) -> Dict[str, Any]:
+    now_dt = _now_dt(now)
     if not rows:
+        signal = {
+            "eligible": False, "signal": "INSUFFICIENT_COVERAGE",
+            "managers_found": 0, "top_holders": [],
+            "provisional_periods": [],
+        }
         return {
             "usable": False, "signal": "INSUFFICIENT_COVERAGE",
             "unique_managers_found": 0, "top_holders": [],
+            "signal_json": signal,
         }
     df = pd.DataFrame([{
         "manager_name": r.get("manager_name"),
@@ -596,12 +650,12 @@ def inst_13f_summary(rows: Sequence[Row], *, now: Optional[date] = None) -> Dict
         "report_period": r.get("report_period"),
         "filing_date": r.get("filing_date"),
         "shares": r.get("shares"),
-        # normalize_13f_dataframe scales by period; pass dollars as value
-        "value": r.get("value_usd"),
+        # normalize_13f_dataframe scales by period; pass the pre-scale value
+        "value": _raw_13f_value(r),
         "cusip": r.get("cusip"),
         "title_of_class": r.get("title_of_class"),
     } for r in rows])
-    sig = institutional_signal(df, now=now)
+    sig = institutional_signal(df, now=now_dt)
     return {
         "usable": bool(sig.get("eligible")),
         "signal": sig.get("signal"),
@@ -612,6 +666,180 @@ def inst_13f_summary(rows: Sequence[Row], *, now: Optional[date] = None) -> Dict
         "anchor_period": sig.get("anchor_period"),
         "top_holders": sig.get("top_holders") or [],
         "signal_json": sig,
+    }
+
+
+def inst_13f_holders(rows: Sequence[Row], *, anchor: Any = None,
+                     limit: int = 50) -> List[Row]:
+    """Manager-level holders at the signal anchor period (or latest)."""
+    dated = [r for r in rows if _as_date(r.get("report_period")) is not None]
+    if not dated:
+        return []
+    anchor_date = None
+    if anchor:
+        for r in dated:
+            period = _as_date(r["report_period"])
+            if str(pd.Period(pd.to_datetime(period), freq="Q")) == str(anchor):
+                anchor_date = period
+                break
+    if anchor_date is None:
+        anchor_date = max(_as_date(r["report_period"]) for r in dated)
+
+    groups: Dict[Tuple, Row] = {}
+    for r in dated:
+        if _as_date(r["report_period"]) != anchor_date:
+            continue
+        key = (r.get("manager_name"), str(r.get("manager_cik")))
+        g = groups.setdefault(key, {
+            "manager_name": r.get("manager_name"),
+            "manager_cik": str(r.get("manager_cik")),
+            "report_period": anchor_date.isoformat(),
+            "shares": 0.0, "value": 0.0,
+            "title_of_class": r.get("title_of_class"),
+            "filing_date": None,
+        })
+        g["shares"] += float(r.get("shares") or 0.0)
+        g["value"] += float(r.get("value_usd") or 0.0)
+        if not g["title_of_class"]:
+            g["title_of_class"] = r.get("title_of_class")
+        fd = _as_date(r.get("filing_date"))
+        if fd and (g["filing_date"] is None or fd.isoformat() > g["filing_date"]):
+            g["filing_date"] = fd.isoformat()
+
+    out = sorted(groups.values(), key=lambda x: x["value"] or 0.0, reverse=True)
+    return out[:limit]
+
+
+def inst_13f_flow(rows: Sequence[Row], *, now: Optional[date] = None,
+                  limit: int = 100) -> Tuple[List[Row], Dict[str, Any]]:
+    """Manager buy/sell action frame between the latest two RELIABLE periods."""
+    now_dt = _now_dt(now)
+    dated = [r for r in rows if _as_date(r.get("report_period")) is not None]
+    periods = sorted({_as_date(r["report_period"]) for r in dated}, reverse=True)
+    reliable = {_as_date(p) for p in reliable_13f_periods(periods, now=now_dt)}
+    reliable_periods = [p for p in periods if p in reliable]
+    sampling: Dict[str, Any] = {
+        "basis": "census",
+        "periods": [p.isoformat() for p in periods],
+        "reliable_periods": [p.isoformat() for p in reliable_periods],
+        "managers_current": 0,
+        "managers_previous": 0,
+    }
+    if len(reliable_periods) < 2:
+        sampling["note"] = "fewer than two reliable periods"
+        return [], sampling
+
+    current, previous = reliable_periods[0], reliable_periods[1]
+
+    def aggregate(period: date) -> Dict[str, Row]:
+        out: Dict[str, Row] = {}
+        for r in dated:
+            if _as_date(r["report_period"]) != period:
+                continue
+            key = str(r.get("manager_cik"))
+            g = out.setdefault(key, {
+                "manager_name": r.get("manager_name"),
+                "shares": 0.0, "value": 0.0,
+            })
+            g["shares"] += float(r.get("shares") or 0.0)
+            g["value"] += float(r.get("value_usd") or 0.0)
+        return out
+
+    cur, prev = aggregate(current), aggregate(previous)
+    sampling.update(
+        managers_current=len(cur), managers_previous=len(prev),
+        current_period=current.isoformat(),
+        previous_period=previous.isoformat())
+
+    flow: List[Row] = []
+    for key in set(cur) | set(prev):
+        c, p = cur.get(key), prev.get(key)
+        if c is not None and p is None:
+            action, shares_change, value_change = "NEW", c["shares"], c["value"]
+        elif c is None and p is not None:
+            action = "CLOSED"
+            shares_change, value_change = -p["shares"], -p["value"]
+        else:
+            shares_change = (c["shares"] if c else 0.0) - (p["shares"] if p else 0.0)
+            value_change = (c["value"] if c else 0.0) - (p["value"] if p else 0.0)
+            if shares_change > 0:
+                action = "INCREASED"
+            elif shares_change < 0:
+                action = "DECREASED"
+            else:
+                action = "UNCHANGED"
+        flow.append({
+            "manager_name": (c or p).get("manager_name"),
+            "manager_cik": key,
+            "action": action,
+            "current_shares": c["shares"] if c else None,
+            "previous_shares": p["shares"] if p else None,
+            "shares_change": shares_change,
+            "current_value": c["value"] if c else None,
+            "previous_value": p["value"] if p else None,
+            "value_change": value_change,
+            "current_period": current.isoformat(),
+            "previous_period": previous.isoformat(),
+        })
+    flow.sort(key=lambda x: abs(x.get("value_change") or 0.0), reverse=True)
+    return flow[:limit], sampling
+
+
+def _json_dump(value: Any) -> str:
+    return json.dumps(value, default=str, separators=(",", ":"))
+
+
+def inst_13f_summary_row(ticker: str, as_of: date, rows: Sequence[Row],
+                         *, now: Optional[date] = None) -> Row:
+    """One gold.inst_13f_summary row (holders/flow/signal/fetch stats)."""
+    now_dt = _now_dt(now if now is not None else as_of)
+    summary = inst_13f_summary(rows, now=now_dt)
+    signal = summary.get("signal_json") or {}
+    holders = inst_13f_holders(rows, anchor=summary.get("anchor_period"))
+    flow, sampling = inst_13f_flow(rows, now=now_dt)
+    stats = {
+        "rows": len(rows),
+        "periods": sorted({_iso(r.get("report_period")) for r in rows
+                           if _iso(r.get("report_period"))}, reverse=True),
+        "managers_found": summary.get("unique_managers_found"),
+        "expected_managers": summary.get("expected_managers"),
+        "coverage_quality": summary.get("coverage_quality"),
+        "gate_basis": summary.get("gate_basis"),
+        "anchor_period": summary.get("anchor_period"),
+        "provisional_periods": signal.get("provisional_periods") if isinstance(signal, dict) else None,
+    }
+    managers = {
+        "found": summary.get("unique_managers_found"),
+        "expected": summary.get("expected_managers"),
+        "coverage_quality": summary.get("coverage_quality"),
+        "anchor_period": summary.get("anchor_period"),
+    }
+    return {
+        "ticker": ticker,
+        "as_of": as_of,
+        "signal_json": _json_dump(summary),
+        "holders_json": _json_dump(holders),
+        "flow_json": _json_dump(flow),
+        "flow_sampling_json": _json_dump(sampling),
+        "fetch_stats_json": _json_dump(stats),
+        "managers_json": _json_dump(managers),
+    }
+
+
+def insider_summary_row(ticker: str, as_of: date, rows: Sequence[Row]) -> Row:
+    """One gold.insider_summary row (summary/open-market/window)."""
+    summary = insider_summary(rows)
+    open_market = [r for r in rows
+                   if r.get("tx_code") in ("P", "S") and not r.get("is_10b5_1")]
+    open_market.sort(key=lambda r: _iso(r.get("transaction_date")) or "",
+                     reverse=True)
+    window = {"scope": "trailing_8q", "quarters": 8, "as_of": _iso(as_of)}
+    return {
+        "ticker": ticker,
+        "as_of": as_of,
+        "summary_json": _json_dump(summary),
+        "open_market_json": _json_dump(open_market),
+        "window_json": _json_dump(window),
     }
 
 

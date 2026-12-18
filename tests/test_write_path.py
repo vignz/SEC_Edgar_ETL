@@ -103,55 +103,6 @@ class _Spark:
         return _DF(self.writes, rows)
 
 
-@pytest.fixture
-def stub_schema(monkeypatch):
-    monkeypatch.setattr(dp, "_table_schema", lambda spark, table: ("schema", table))
-
-
-def test_write_rows_single_commit(stub_schema):
-    spark = _Spark()
-    n = dp._write_rows(spark, "sec.silver.fact_current", [{"cik": 1}, {"cik": 2}])
-    assert n == 2
-    assert len(spark.writes) == 1
-    t, rows, m = spark.writes[0]
-    assert t == "sec.silver.fact_current" and rows == [{"cik": 1}, {"cik": 2}] and m == "append"
-    assert dp._write_rows(spark, "sec.silver.fact_current", []) == 0
-    assert len(spark.writes) == 1  # empty -> no commit
-
-
-def test_stage_writer_buffers_then_flushes(stub_schema):
-    spark = _Spark()
-    w = dp._StageWriter(spark, flush_rows=3)
-    w.add("t", [{"cik": 1}])
-    w.add("t", [{"cik": 2}])
-    assert spark.writes == []           # buffered, no commit yet
-    w.add("t", [{"cik": 3}])            # threshold reached
-    assert len(spark.writes) == 1
-    w.add("t", [{"cik": 4}])
-    assert w.close() == 4
-    assert len(spark.writes) == 2       # threshold flush + close flush
-    rows = [r for _, rs, _ in spark.writes for r in rs]
-    assert [r["cik"] for r in rows] == [1, 2, 3, 4]
-    assert all(m == "append" for _, _, m in spark.writes)
-
-
-def test_stage_writer_one_commit_per_table(stub_schema):
-    # Simulate per-CIK adds: 10 keys -> ONE commit (was 10 commits before H3).
-    spark = _Spark()
-    w = dp._StageWriter(spark)
-    for cik in range(10):
-        w.add("sec.silver.fact_current", [{"cik": cik}])
-        w.add("sec.silver.period_index", [{"cik": cik}])
-    assert spark.writes == []
-    assert w.close() == 20
-    assert len(spark.writes) == 2       # one per table, not 20
-    by_table = {}
-    for t, rs, _ in spark.writes:
-        by_table.setdefault(t, []).extend(rs)
-    assert len(by_table["sec.silver.fact_current"]) == 10
-    assert len(by_table["sec.silver.period_index"]) == 10
-
-
 # ---------------------------------------------------------------------------
 # M10: run-log batching
 # ---------------------------------------------------------------------------

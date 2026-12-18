@@ -9,7 +9,7 @@ aborted the whole CIK in the canonical stage.
 
 from types import SimpleNamespace
 
-from tools.Stmt_Analysis.fin_metrics import derive_returns
+from tools.Stmt_Analysis.fin_metrics import derive_returns, derive_sector_metrics
 
 
 class _StubPM:
@@ -65,3 +65,26 @@ def test_dupont_5_step_still_emits_with_nonzero_denominators():
     prior = _StubPM(_values(pretax_income=40.0, ebit=20.0))
     derive_returns(pm, prior)
     assert "dupont_5_step" in pm.m
+
+
+def _z_inputs(**overrides):
+    base = {
+        "total_assets": 1000.0, "current_assets": 200.0,
+        "current_liabilities": 100.0, "retained_earnings": 50.0,
+        "ebit": 20.0, "stockholders_equity": 300.0,
+        "total_liabilities": 500.0,
+    }
+    base.update(overrides)
+    return base
+
+
+def test_altman_z_skips_zero_total_liabilities():
+    pm = _StubPM(_z_inputs(total_liabilities=0.0))
+    derive_sector_metrics(pm, None)  # must not raise ZeroDivisionError
+    assert "altman_z_score" not in pm.m
+
+
+def test_altman_z_emits_with_nonzero_total_liabilities():
+    pm = _StubPM(_z_inputs())
+    derive_sector_metrics(pm, None)
+    assert "altman_z_score" in pm.m

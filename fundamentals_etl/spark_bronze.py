@@ -314,6 +314,7 @@ def _submissions_schema():
         T.StructField("name", T.StringType()),
         T.StructField("entityName", T.StringType()),
         T.StructField("sic", T.StringType()),
+        T.StructField("sicDescription", T.StringType()),
         T.StructField("fiscalYearEnd", T.StringType()),
         T.StructField("fye", T.StringType()),
         T.StructField("tickers", T.ArrayType(T.StringType())),
@@ -574,6 +575,7 @@ def _submissions(spark, raw_dir: Path, staging: Path, manifest_id: str,
         F.col("exchanges").alias("exchanges"),
         F.to_json(F.col("filings")).alias("filings_json"),
         F.lit(manifest_id).alias("manifest_id"),
+        F.col("sicDescription").alias("sic_description"),
     )
     total = _write(spark, "bronze.submissions", subs, mode)
 
@@ -604,6 +606,23 @@ def _submissions(spark, raw_dir: Path, staging: Path, manifest_id: str,
     if marker_dir is not None:
         bronze.mark_parsed(marker_dir, zip_path, total, **g)
     return total
+
+
+def _company_tickers(spark, raw_dir: Path, manifest_id: str) -> int:
+    """Parse the weekly ticker <-> CIK index into ref.company_ticker.
+
+    A snapshot, not append-only bronze: overwrite so the mapping stays current.
+    """
+    path = raw_dir / "company_tickers_exchange.json"
+    if not path.exists():
+        return 0
+    rows = bronze.parse_company_tickers(path, manifest_id)
+    if not rows:
+        return 0
+    spark.createDataFrame(
+        rows, schema=to_spark_schema("ref.company_ticker")
+    ).write.mode("overwrite").saveAsTable(f"{SETTINGS.ref}.company_ticker")
+    return len(rows)
 
 
 def _tsv_source(spark, raw_dir: Path, source: str, staging: Path,
@@ -719,6 +738,8 @@ def run(spark, *, raw_dir: Path, source: str, manifest_id: str,
     # (append-only bronze; see _bronze). limit_files/repack_parts are structural
     # smoke-test params, so changing them legitimately forces a re-parse.
     total = 0
+    if source in ("all", "tickers"):
+        total += _company_tickers(spark, Path(raw_dir), manifest_id)
     if source in ("all", "companyfacts"):
         total += _companyfacts(spark, Path(raw_dir), staging, manifest_id,
                                cutoff, mode, limit_files, repack_parts,

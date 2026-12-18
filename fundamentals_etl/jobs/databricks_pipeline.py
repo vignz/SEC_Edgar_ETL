@@ -14,17 +14,17 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import sys
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional
+from typing import Callable, Dict
 
 from fundamentals_etl.config import SETTINGS
-from fundamentals_etl import bronze, canonical, governance, gold, notes, ops, publish, silver_facts
+from fundamentals_etl import ops, publish
 
 STAGES = (
-    "ingest", "bronze", "silver_facts", "canonical", "notes",
-    "governance", "gold", "publish",
+    "ingest", "bronze", "silver_facts", "dim_company", "canonical", "notes",
+    "governance", "cusip_map", "holding_13f", "gold", "gold_summaries",
+    "builder_inputs", "peer_baseline", "build", "publish",
 )
 
 
@@ -80,60 +80,6 @@ def _write_df(spark, table: str, df, mode: str = "overwrite") -> int:
     return _num_output_rows(spark, table)
 
 
-def _write_rows(spark, table: str, rows, mode: str = "append") -> int:
-    """Row-list write with the DDL-authoritative schema (replaces _write)."""
-    rows = list(rows)
-    if not rows:
-        return 0
-    schema = _table_schema(spark, table)
-    spark.createDataFrame(rows, schema=schema).write.mode(mode).saveAsTable(table)
-    return len(rows)
-
-
-class _StageWriter:
-    """Buffer a stage's per-key row outputs and flush in bounded batches.
-
-    Plan H3: replaces one createDataFrame+commit per CIK with ~1 commit per
-    table (bounded by flush_rows for large stages). Append mode and row content
-    are unchanged from the per-CIK writes, so output is identical; only the
-    commit count drops. Phases 3-6 replace this with _write_df (native single
-    commit, no driver materialization).
-    """
-
-    def __init__(self, spark, *, flush_rows: int = 200_000, mode: str = "append"):
-        self.spark = spark
-        self.flush_rows = flush_rows
-        self.mode = mode
-        self._buf: Dict[str, List] = {}
-        self._schema: Dict[str, Any] = {}
-        self.total = 0
-
-    def add(self, table: str, rows) -> None:
-        rows = list(rows)
-        if not rows:
-            return
-        buf = self._buf.setdefault(table, [])
-        buf.extend(rows)
-        if len(buf) >= self.flush_rows:
-            self._flush(table)
-
-    def _flush(self, table: str) -> None:
-        buf = self._buf.get(table)
-        if not buf:
-            return
-        if table not in self._schema:
-            self._schema[table] = _table_schema(self.spark, table)
-        self.spark.createDataFrame(buf, schema=self._schema[table]).write.mode(
-            self.mode).saveAsTable(table)
-        self.total += len(buf)
-        self._buf[table] = []
-
-    def close(self) -> int:
-        for table in list(self._buf):
-            self._flush(table)
-        return self.total
-
-
 def _manifest_path(args) -> Path:
     return Path(args.manifest)
 
@@ -142,18 +88,6 @@ def _cutoff(args) -> date:
     """Six-year default window; include leap-day slack."""
     years = max(1, int(getattr(args, "years", 6) or 6))
     return date.today() - timedelta(days=365 * years + 2)
-
-
-def _shard_arg(value: str) -> Tuple[int, int]:
-    """Parse ``I/N`` for the Python-engine member/table fan-out."""
-    try:
-        index_s, count_s = value.split("/", 1)
-        index, count = int(index_s), int(count_s)
-    except (AttributeError, ValueError):
-        raise argparse.ArgumentTypeError("--shard must look like I/N, e.g. 0/8")
-    if count < 1 or index < 0 or index >= count:
-        raise argparse.ArgumentTypeError("--shard needs 0 <= I < N and N >= 1")
-    return index, count
 
 
 def _ingest(args, spark, result) -> int:
@@ -181,261 +115,256 @@ def _bronze(args, spark, result) -> int:
         return 0
     raw = Path(args.raw_dir)
     manifest_id = args.manifest_id or "manual"
-    cutoff = _cutoff(args)
-    shard = getattr(args, "shard", None)
-    engine = getattr(args, "engine", "spark")
-    marker_dir = raw / ".parse_markers"
-    # Gate on archive version + structural params only. The rolling --years
-    # cutoff is deliberately EXCLUDED: bronze is append-only, so re-parsing an
-    # unchanged archive just because the 6-year window shifted a day would
-    # duplicate the overlap. The cutoff is applied at first parse per archive
-    # version; to change the window, force a rebuild (remove .parse_markers or
-    # ingest a new archive version). manifest_id must be stable per archive
-    # version (the default "manual" is) for reruns to skip.
-    base_gate = {"manifest_id": manifest_id}
+    from fundamentals_etl import spark_bronze
 
-    if engine == "spark":
-        if shard:
-            raise ValueError("--shard is only supported with --engine python")
-        from fundamentals_etl import spark_bronze
-        return spark_bronze.run(
-            spark,
-            raw_dir=raw,
-            source=args.source,
-            manifest_id=manifest_id,
-            cutoff=cutoff,
-            staging_dir=getattr(args, "staging_dir", None),
-            limit_files=getattr(args, "limit_files", None),
-            repack_parts=getattr(args, "repack_parts", 128),
-            marker_dir=marker_dir,
-            gate_params=base_gate,
-        )
-
-    total = 0
-    cf = raw / "companyfacts.zip"
-    sub = raw / "submissions.zip"
-    if cf.exists() and args.source in ("all", "companyfacts"):
-        g = dict(base_gate, engine="python", source="companyfacts", shard=shard)
-        if not bronze.already_parsed(marker_dir, cf, **g):
-            rows = bronze.write_bronze(
-                spark, f"{SETTINGS.bronze}.cf_fact",
-                bronze.iter_companyfacts(cf, manifest_id, min_end_date=cutoff,
-                                         shard=shard),
-            )
-            bronze.mark_parsed(marker_dir, cf, rows, **g)
-            total += rows
-    if sub.exists() and args.source in ("all", "submissions"):
-        g = dict(base_gate, engine="python", source="submissions", shard=shard)
-        if not bronze.already_parsed(marker_dir, sub, **g):
-            # Single pass over submissions.zip feeds both output tables (1.1/H5).
-            rows = bronze.write_bronze_grouped(
-                spark,
-                bronze.iter_submissions(sub, manifest_id, min_filing_date=cutoff,
-                                        shard=shard),
-            )
-            bronze.mark_parsed(marker_dir, sub, rows, **g)
-            total += rows
-    for path in sorted(raw.glob("*.zip")):
-        name = path.name.lower()
-        if name.endswith("_form13f.zip"):
-            source, mapping = "f13", bronze._F13_TABLES
-        elif name.endswith("_form345.zip"):
-            source, mapping = "insider", bronze._INSIDER_TABLES
-        elif "notes" in name:
-            source, mapping = "fsnds", bronze._FSNDS_TABLES
-        elif bronze.is_fsds_name(name):
-            source, mapping = "fsds", bronze._FSDS_TABLES
-        else:
-            continue
-        if args.source not in ("all", source):
-            continue
-        g = dict(base_gate, engine="python", source=source, shard=shard)
-        if bronze.already_parsed(marker_dir, path, **g):
-            continue
-        zip_rows = 0
-        for table, member in bronze.shard_items(mapping, shard):
-            zip_rows += bronze.write_bronze(
-                spark, table,
-                bronze.iter_zip_table(path, table, member, manifest_id,
-                                      min_date=cutoff),
-            )
-        bronze.mark_parsed(marker_dir, path, zip_rows, **g)
-        total += zip_rows
-    return total
+    # Gate on archive version + manifest only. The rolling --years cutoff is
+    # deliberately excluded: bronze is append-only, so re-parsing an unchanged
+    # archive because the window shifted would duplicate the overlap.
+    return spark_bronze.run(
+        spark,
+        raw_dir=raw,
+        source=args.source,
+        manifest_id=manifest_id,
+        cutoff=_cutoff(args),
+        staging_dir=getattr(args, "staging_dir", None),
+        limit_files=getattr(args, "limit_files", None),
+        repack_parts=getattr(args, "repack_parts", 128),
+        marker_dir=raw / ".parse_markers",
+        gate_params={"manifest_id": manifest_id},
+    )
 
 
 def _silver_facts(args, spark, result) -> int:
     if args.dry_run:
         print("dry-run silver_facts: would build fact_history/current/period_index")
         return 0
-    cutoff = _cutoff(args)
-    if getattr(args, "silver_engine", "python") == "spark":
-        from fundamentals_etl import silver_spark
-        return silver_spark.run(spark, SETTINGS.bronze, SETTINGS.silver, cutoff,
-                                limit=args.limit, write_df=_write_df)
-    from pyspark.sql.functions import col
-    cf = spark.table(f"{SETTINGS.bronze}.cf_fact")
-    sub = spark.table(f"{SETTINGS.bronze}.fsds_sub")
-    num = spark.table(f"{SETTINGS.bronze}.fsds_num")
-    ciks = [r[0] for r in cf.select("cik").distinct().limit(args.limit or 100000).collect()]
-    w = _StageWriter(spark)
-    for cik in ciks:
-        cf_rows = [r.asDict() for r in cf.filter(col("cik") == cik).collect()]
-        adshs = [r.asDict() for r in sub.filter(col("cik") == cik).collect()]
-        ids = [r.get("adsh") for r in adshs if r.get("adsh")]
-        num_rows = []
-        if ids:
-            num_rows = [r.asDict() for r in num.filter(col("adsh").isin(ids)).collect()]
-        facts = list(silver_facts.facts_from_companyfacts(
-            cf_rows, min_end_date=cutoff))
-        facts.extend(silver_facts.facts_from_fsds(
-            num_rows, adshs, min_end_date=cutoff))
-        hist = silver_facts.build_fact_history(facts)
-        cur = silver_facts.build_fact_current(hist)
-        idx = silver_facts.build_period_index(hist)
-        w.add(f"{SETTINGS.silver}.fact_history", hist)
-        w.add(f"{SETTINGS.silver}.fact_current", cur)
-        w.add(f"{SETTINGS.silver}.period_index", idx)
-    return w.close()
+    from fundamentals_etl import silver_spark
+    return silver_spark.run(spark, SETTINGS.bronze, SETTINGS.silver,
+                            _cutoff(args), limit=args.limit, write_df=_write_df)
+
+
+def _dim_company(args, spark, result) -> int:
+    if args.dry_run:
+        print("dry-run dim_company: would build silver.dim_company")
+        return 0
+    from fundamentals_etl import dim_company
+    return dim_company.run(spark, SETTINGS.bronze, SETTINGS.ref, SETTINGS.silver,
+                           write_df=_write_df)
 
 
 def _canonical(args, spark, result) -> int:
     if args.dry_run:
         print("dry-run canonical: would resolve TAG_CHAINS and run DERIVERS")
         return 0
-    cutoff = _cutoff(args)
-    if getattr(args, "canonical_engine", "python") == "spark":
-        from fundamentals_etl import canonical_spark
-        return canonical_spark.run(spark, SETTINGS.silver, cutoff,
-                                   limit=args.limit, write_df=_write_df)
-    from pyspark.sql.functions import col
-    facts = spark.table(f"{SETTINGS.silver}.fact_current")
-    index = spark.table(f"{SETTINGS.silver}.period_index")
-    ciks = [r[0] for r in facts.select("cik").distinct().limit(args.limit or 100000).collect()]
-    w = _StageWriter(spark)
-    for cik in ciks:
-        fact_rows = [r.asDict() for r in facts.filter(col("cik") == cik).collect()
-                     if r["end_date"] is not None and r["end_date"] >= cutoff]
-        index_rows = [r.asDict() for r in index.filter(col("cik") == cik).collect()
-                      if r["period_end"] is not None and r["period_end"] >= cutoff]
-        rows = canonical.canonicalize_cik(cik, fact_rows, index_rows)
-        w.add(f"{SETTINGS.silver}.canonical_metric", rows)
-    return w.close()
+    from fundamentals_etl import canonical_spark
+    return canonical_spark.run(spark, SETTINGS.silver, _cutoff(args),
+                               limit=args.limit, write_df=_write_df)
 
 
 def _notes(args, spark, result) -> int:
     if args.dry_run:
         print("dry-run notes: would parse FSNDS report frames")
         return 0
-    cutoff = _cutoff(args)
-    if getattr(args, "notes_engine", "python") == "spark":
-        from fundamentals_etl import notes_spark
-        return notes_spark.run(spark, SETTINGS.bronze, SETTINGS.silver,
-                               cutoff=cutoff, limit=args.limit, write_df=_write_df)
-    from pyspark.sql.functions import col
-    subs = spark.table(f"{SETTINGS.bronze}.fsnds_sub")
-    adsh_q = subs.select("adsh").distinct()
-    if args.limit is not None:
-        adsh_q = adsh_q.limit(args.limit)
-    adshs = [r[0] for r in adsh_q.collect()]
-    w = _StageWriter(spark)
-    for adsh in adshs:
-        sub = [r.asDict() for r in subs.filter(col("adsh") == adsh).collect()]
-        if not sub:
-            continue
-        if sub[0].get("period") is not None and sub[0]["period"] < cutoff:
-            continue
-        def take(table, member):
-            return [r.asDict() for r in spark.table(f"{SETTINGS.bronze}.{table}")
-                    .filter(col("adsh") == adsh).collect()]
-        period = sub[0].get("period")
-        num_rows = take("fsnds_num", "")
-        # fsnds_dim has no adsh column (it is keyed by dimhash and referenced
-        # from fsnds_num.dimh), so filtering it by adsh fails analysis. Fetch
-        # only the dimension members this filing's numeric facts point at.
-        dimh = sorted({r.get("dimh") for r in num_rows if r.get("dimh")})
-        dim_rows = []
-        if dimh:
-            dim_rows = [r.asDict() for r in spark.table(f"{SETTINGS.bronze}.fsnds_dim")
-                        .filter(col("dimhash").isin(dimh)).collect()]
-        notes_dict = notes.parse_filing_notes(
-            int(sub[0].get("cik")), period, adsh,
-            ren_rows=take("fsnds_ren", ""), pre_rows=take("fsnds_pre", ""),
-            num_rows=num_rows, dim_rows=dim_rows,
-            txt_rows=take("fsnds_txt", ""),
-        )
-        w.add(f"{SETTINGS.silver}.filing_notes", [notes.filing_notes_row(notes_dict)])
-    return w.close()
+    from fundamentals_etl import notes_spark
+    return notes_spark.run(spark, SETTINGS.bronze, SETTINGS.silver,
+                           cutoff=_cutoff(args), limit=args.limit,
+                           write_df=_write_df)
 
 
 def _governance(args, spark, result) -> int:
     if args.dry_run:
         print("dry-run governance: would normalize insider/13F")
         return 0
-    if getattr(args, "governance_engine", "python") == "spark":
-        from fundamentals_etl import governance_spark
-        return governance_spark.run(spark, SETTINGS.bronze, SETTINGS.silver,
-                                    limit=args.limit, write_df=_write_df)
-    from pyspark.sql.functions import col
-    subs = spark.table(f"{SETTINGS.bronze}.insider_submission")
-    cik_q = subs.select("issuer_cik").distinct()
-    if args.limit is not None:
-        cik_q = cik_q.limit(args.limit)
-    ciks = [r[0] for r in cik_q.collect()]
-    w = _StageWriter(spark)
-    for cik in ciks:
-        def take(table):
-            return [r.asDict() for r in spark.table(f"{SETTINGS.bronze}.{table}")
-                    .filter(col("accession").isin(
-                        [x[0] for x in subs.filter(col("issuer_cik") == cik)
-                         .select("accession").collect()])).collect()]
-        rows = governance.insider_rows(
-            [r.asDict() for r in subs.filter(col("issuer_cik") == cik).collect()],
-            take("insider_owner"), take("insider_nonderiv_trans"),
-            take("insider_deriv_trans"), target_cik=int(cik), cap=200,
-        )
-        w.add(f"{SETTINGS.silver}.insider_txn", rows)
-    return w.close()
+    from fundamentals_etl import governance_spark
+    return governance_spark.run(spark, SETTINGS.bronze, SETTINGS.silver,
+                                limit=args.limit, write_df=_write_df)
+
+
+def _cusip_map(args, spark, result) -> int:
+    if args.dry_run:
+        print("dry-run cusip_map: would resolve new 13F CUSIPs via OpenFIGI")
+        return 0
+    from fundamentals_etl import cusip_map_spark
+    key = getattr(args, "openfigi_key", None) or os.getenv("OPENFIGI_API_KEY")
+    return cusip_map_spark.run(spark, SETTINGS.bronze, SETTINGS.ref,
+                               limit=args.limit, api_key=key, write_df=_write_df)
+
+
+def _holding_13f(args, spark, result) -> int:
+    if args.dry_run:
+        print("dry-run holding_13f: would build silver.holding_13f")
+        return 0
+    from fundamentals_etl import holding_13f_spark
+    return holding_13f_spark.run(spark, SETTINGS.bronze, SETTINGS.ref,
+                                 SETTINGS.silver, limit=args.limit,
+                                 write_df=_write_df)
 
 
 def _gold(args, spark, result) -> int:
     if args.dry_run:
         print("dry-run gold: would build metrics_annual/latest_quarter")
         return 0
-    from pyspark.sql.functions import col
-    cutoff = _cutoff(args)
-    canonical_rows = spark.table(f"{SETTINGS.silver}.canonical_metric")
-    ciks = [r[0] for r in canonical_rows.select("cik").distinct().limit(args.limit or 100000).collect()]
-    w = _StageWriter(spark)
-    for cik in ciks:
-        rows = [r.asDict() for r in canonical_rows.filter(col("cik") == cik).collect()
-                if r["period_end"] is not None and r["period_end"] >= cutoff]
-        ticker = str(cik)  # dim_company join is a P8 refinement
-        w.add(f"{SETTINGS.gold}.metrics_annual",
-              gold.metrics_annual_rows(cik, ticker, rows))
-        latest = gold.metrics_latest_quarter_row(cik, ticker, rows)
-        if latest:
-            w.add(f"{SETTINGS.gold}.metrics_latest_quarter", [latest])
-    return w.close()
+    from fundamentals_etl import gold_metrics_spark
+    return gold_metrics_spark.run(
+        spark, SETTINGS.silver, SETTINGS.gold,
+        cutoff=_cutoff(args), limit=args.limit, write_df=_write_df)
+
+
+def _gold_summaries(args, spark, result) -> int:
+    if args.dry_run:
+        print("dry-run gold_summaries: would build insider/13F summary tables")
+        return 0
+    from fundamentals_etl import gold_summaries_spark
+    return gold_summaries_spark.run(spark, SETTINGS.silver, SETTINGS.gold,
+                                    limit=args.limit, write_df=_write_df)
+
+
+def _builder_inputs(args, spark, result) -> int:
+    if args.dry_run:
+        print("dry-run builder_inputs: would build gold.builder_inputs")
+        return 0
+    from fundamentals_etl import builder_inputs
+    return builder_inputs.run(spark, SETTINGS.silver, SETTINGS.ref,
+                              SETTINGS.gold, limit=args.limit,
+                              write_df=_write_df)
+
+
+def _peer_baseline(args, spark, result) -> int:
+    if args.dry_run:
+        print("dry-run peer_baseline: would write gold.peer_baseline")
+        return 0
+    from fundamentals_etl import peer_baseline_spark
+    return peer_baseline_spark.run(spark, SETTINGS.silver, SETTINGS.gold,
+                                   limit=args.limit, write_df=_write_df)
+
+
+def _build(args, spark, result) -> int:
+    if args.dry_run:
+        print("dry-run build: would write gold.fundamentals_doc")
+        return 0
+    from fundamentals_etl import build_stage
+    return build_stage.run(spark, SETTINGS.silver, SETTINGS.gold,
+                           limit=args.limit, write_df=_write_df)
 
 
 def _publish(args, spark, result) -> int:
     if args.dry_run:
-        print("dry-run publish: would stage+swap fundamentals_doc")
+        print("dry-run publish: would stage+swap docs/company/metrics/peer_baseline")
         return 0
-    docs = [r.asDict() for r in spark.table(f"{SETTINGS.gold}.fundamentals_doc").collect()]
-    con = publish.connect_motherduck(args.database)
-    return publish.publish_docs(con, docs, full_rebuild=args.full_rebuild)
+    import shutil
+
+    from pyspark.sql import functions as F
+
+    docs_df = spark.table(f"{SETTINGS.gold}.fundamentals_doc").select(
+        *publish.DOC_COLUMNS)
+    # Serving tables declare these NOT NULL; never upload rows that cannot be
+    # inserted (a NULL/blank ticker has no serving identity).
+    docs_required = ("ticker", "schema_version", "as_of", "built_at",
+                     "content_hash", "builder_version", "peer_set_version",
+                     "config_version")
+    docs_cond = F.col("ticker").isNotNull() & (F.trim("ticker") != "")
+    for name in docs_required[1:]:
+        docs_cond = docs_cond & F.col(name).isNotNull()
+    docs_df = docs_df.filter(docs_cond)
+
+    company_df = (spark.table(f"{SETTINGS.silver}.dim_company")
+                  .select(*publish.COMPANY_COLUMNS)
+                  .filter(F.col("ticker").isNotNull()
+                          & (F.trim("ticker") != "")
+                          & F.col("cik").isNotNull())
+                  .dropDuplicates(["ticker"]))
+
+    # gold.metrics_annual is the 126-metric Appendix A inventory; the serving
+    # table's nullable altman_z_score is not in it. Publish NULL rather than
+    # failing the whole swap.
+    metrics_table = spark.table(f"{SETTINGS.gold}.metrics_annual")
+    available = set(metrics_table.columns)
+    missing = [c for c in publish.METRICS_COLUMNS if c not in available]
+    if missing:
+        print(f"publish: metrics_annual missing columns {missing}; "
+              f"publishing NULL")
+    metrics_df = metrics_table.select(*[
+        F.col(c) if c in available else F.lit(None).cast("double").alias(c)
+        for c in publish.METRICS_COLUMNS])
+    metrics_df = metrics_df.filter(
+        F.col("ticker").isNotNull() & (F.trim("ticker") != "")
+        & F.col("cik").isNotNull() & F.col("fy_label").isNotNull()
+        & F.col("period_end").isNotNull())
+
+    peer_df = (spark.table(f"{SETTINGS.gold}.peer_baseline")
+               .select(*publish.PEER_BASELINE_COLUMNS)
+               .filter(F.col("sic_group").isNotNull()
+                       & F.col("metric").isNotNull()
+                       & F.col("as_of").isNotNull()))
+
+    # Spark writes the serving data as Parquet; DuckDB/MotherDuck then loads
+    # each table with a single set-based INSERT ... SELECT (bulk), instead of
+    # one remote INSERT per row.
+    run_key = re.sub(r"[^A-Za-z0-9._-]", "_", str(args.run_id))
+    root = f"{SETTINGS.raw_path}/_publish/{run_key}"
+    paths = {
+        "fundamentals_doc": f"{root}/fundamentals_doc",
+        "company": f"{root}/company",
+        "metrics_annual": f"{root}/metrics_annual",
+        "peer_baseline": f"{root}/peer_baseline",
+    }
+    try:
+        docs_df.write.mode("overwrite").parquet(paths["fundamentals_doc"])
+        company_df.write.mode("overwrite").parquet(paths["company"])
+        metrics_df.write.mode("overwrite").parquet(paths["metrics_annual"])
+        peer_df.write.mode("overwrite").parquet(paths["peer_baseline"])
+
+        con = publish.connect_motherduck(args.database)
+        publish.ensure_serving_tables(con)
+        total = 0
+        n = publish.publish_docs_parquet(
+            con, f"{paths['fundamentals_doc']}/*.parquet",
+            full_rebuild=args.full_rebuild,
+            run_id=args.run_id, manifest_id=args.manifest_id)
+        total += n
+        print(f"publish: fundamentals_doc {n} rows")
+        n = publish._publish_table_parquet(
+            con, "company", f"{paths['company']}/*.parquet",
+            publish.COMPANY_COLUMNS, key_cols=("ticker",),
+            full_rebuild=args.full_rebuild,
+            run_id=args.run_id, manifest_id=args.manifest_id)
+        total += n
+        print(f"publish: company {n} rows")
+        n = publish._publish_table_parquet(
+            con, "metrics_annual", f"{paths['metrics_annual']}/*.parquet",
+            publish.METRICS_COLUMNS, key_cols=("ticker",),
+            full_rebuild=args.full_rebuild,
+            run_id=args.run_id, manifest_id=args.manifest_id)
+        total += n
+        print(f"publish: metrics_annual {n} rows")
+        n = publish._publish_table_parquet(
+            con, "peer_baseline", f"{paths['peer_baseline']}/*.parquet",
+            publish.PEER_BASELINE_COLUMNS,
+            key_cols=("sic_group", "metric", "as_of"), always_full=True,
+            full_rebuild=args.full_rebuild,
+            run_id=args.run_id, manifest_id=args.manifest_id)
+        total += n
+        print(f"publish: peer_baseline {n} rows")
+        return total
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 _STAGE_FUNCS: Dict[str, Callable] = {
     "ingest": _ingest,
     "bronze": _bronze,
     "silver_facts": _silver_facts,
+    "dim_company": _dim_company,
     "canonical": _canonical,
     "notes": _notes,
     "governance": _governance,
+    "cusip_map": _cusip_map,
+    "holding_13f": _holding_13f,
     "gold": _gold,
+    "gold_summaries": _gold_summaries,
+    "builder_inputs": _builder_inputs,
+    "peer_baseline": _peer_baseline,
+    "build": _build,
     "publish": _publish,
 }
 
@@ -452,26 +381,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--manifest", default="data/manifest.json")
     parser.add_argument("--manifest-id", default=None)
     parser.add_argument("--source", default="all")
-    parser.add_argument("--engine", choices=("python", "spark"), default="spark",
-                        help="bronze engine: distributed Spark reads or the "
-                             "single-process Python streamers")
-    parser.add_argument("--silver-engine", choices=("python", "spark"), default="python",
-                        help="silver_facts engine: native Spark (Phase 3) or the "
-                             "Python per-CIK oracle loop. Default python until the "
-                             "workspace shadow gate passes.")
-    parser.add_argument("--canonical-engine", choices=("python", "spark"), default="python",
-                        help="canonical engine: Arrow groupBy.applyInPandas (Phase 4) "
-                             "or the Python per-CIK oracle loop. Default python until "
-                             "the workspace shadow gate passes.")
-    parser.add_argument("--notes-engine", choices=("python", "spark"), default="python",
-                        help="notes engine: Arrow applyInPandas per accession "
-                             "(Phase 5) or the per-adsh Python oracle loop.")
-    parser.add_argument("--governance-engine", choices=("python", "spark"), default="python",
-                        help="insider governance engine: Arrow applyInPandas per "
-                             "issuer CIK or the per-CIK Python oracle loop.")
-    parser.add_argument("--shard", type=_shard_arg, default=None,
-                        help="Python engine fan-out: I/N selects member/table "
-                             "shard I of N")
+    parser.add_argument("--openfigi-key", default=None,
+                        help="OpenFIGI API key; defaults to OPENFIGI_API_KEY "
+                             "(wired from the openfigi/api_key secret in jobs).")
     parser.add_argument("--staging-dir", default=None,
                         help="bronze spark engine: where ZIP members are "
                              "extracted (default: <raw-dir>/_extracted)")
@@ -488,7 +400,9 @@ def main(argv: list[str] | None = None) -> int:
                              "fresh download each run (latest data, overwrites "
                              "raw) because serverless Volume writes may not persist.")
     parser.add_argument("--rate", type=float, default=9.0)
-    parser.add_argument("--database", default="sec_serving")
+    parser.add_argument("--database", default="md:sec_serving",
+                        help="MotherDuck database (md:name) or a local DuckDB "
+                             "path for offline publish tests.")
     parser.add_argument("--full-rebuild", action="store_true")
     parser.add_argument("--run-id", default=ops.new_run_id())
     args = parser.parse_args(argv)

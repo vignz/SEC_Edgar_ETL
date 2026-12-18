@@ -1,52 +1,27 @@
-"""Streaming bronze parsers.
+"""Bronze metadata helpers shared by the Spark bronze parser.
 
-Each parser yields rows shaped exactly like ``schemas.BRONZE_SCHEMAS[table]``.
-No Spark schema inference is used: TSV conversion is driven by the explicit
-column types, and companyfacts/submissions are mapped field by field.
+Table/member maps, header maps, ticker parsing, and the parse-marker gate.
 """
 
 from __future__ import annotations
 
-import csv
 import hashlib
-import io
 import json
-import math
 import re
-import zipfile
-import zlib
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .config import SETTINGS
-from .schemas import BRONZE_SCHEMAS, Column, columns, to_spark_schema
-
-# FSNDS txt.tsv holds rendered note text blocks that routinely exceed the csv
-# module's 128 KiB default (``field larger than field limit (131072)``).
-csv.field_size_limit(2**31 - 1)
+from .schemas import BRONZE_SCHEMAS
 
 Row = Dict[str, Any]
-Shard = Optional[Tuple[int, int]]  # (index, count)
 
 
 def is_fsds_name(name: str) -> bool:
     """True for an FSDS ``YYYYqN.zip`` file name."""
     return bool(re.fullmatch(r"\d{4}q[1-4]\.zip", name.lower()))
 
-
-def in_shard(name: str, shard: Shard) -> bool:
-    """Stable member/table shard test used by ``--shard I/N``."""
-    if not shard:
-        return True
-    index, count = shard
-    return zlib.crc32(name.encode("utf-8")) % count == index
-
-
-def shard_items(mapping: Dict[str, str], shard: Shard = None):
-    """Mapping items whose table name falls in ``shard``."""
-    return [(table, member) for table, member in mapping.items()
-            if in_shard(table, shard)]
 
 _FSDS_TABLES = {
     "bronze.fsds_sub": "sub.txt",
@@ -236,330 +211,47 @@ def _int(value: Any) -> Optional[int]:
         return None
 
 
-def _float(value: Any) -> Optional[float]:
-    s = _str(value)
-    if s is None:
-        return None
-    try:
-        f = float(s)
-    except (TypeError, ValueError):
-        return None
-    return None if math.isnan(f) else f
-
-
-def _date(value: Any) -> Optional[date]:
-    if isinstance(value, date):
-        return value
-    s = _str(value)
-    if s is None:
-        return None
-    for fmt in ("%Y-%m-%d", "%Y%m%d", "%d-%b-%Y", "%d-%B-%Y"):
-        try:
-            return datetime.strptime(s, fmt).date()
-        except ValueError:
-            continue
-    return None
-
-
-def _timestamp(value: Any) -> Optional[datetime]:
-    if isinstance(value, datetime):
-        return value
-    s = _str(value)
-    if s is None:
-        return None
-    for fmt in (
-        "%Y-%m-%d %H:%M:%S.%f",
-        "%Y-%m-%d %H:%M:%S",
-        "%Y-%m-%dT%H:%M:%S",
-        "%Y-%m-%dT%H:%M:%S.%f",
-    ):
-        try:
-            return datetime.strptime(s, fmt)
-        except ValueError:
-            continue
-    return None
-
-
-def _bool(value: Any) -> Optional[bool]:
-    s = _str(value)
-    if s is None:
-        return None
-    if s.lower() in {"1", "true", "y", "yes"}:
-        return True
-    if s.lower() in {"0", "false", "n", "no"}:
-        return False
-    return None
-
-
-def _array(value: Any) -> Optional[List[str]]:
-    if value is None:
-        return None
-    if isinstance(value, list):
-        return [str(v) for v in value]
-    s = _str(value)
-    if s is None:
-        return None
-    try:
-        parsed = json.loads(s)
-        if isinstance(parsed, list):
-            return [str(v) for v in parsed]
-    except json.JSONDecodeError:
-        pass
-    return [part.strip() for part in s.split(",") if part.strip()]
-
-
-_CONVERTERS: Dict[str, Callable[[Any], Any]] = {
-    "string": _str,
-    "bigint": _int,
-    "int": _int,
-    "double": _float,
-    "date": _date,
-    "timestamp": _timestamp,
-    "boolean": _bool,
-    "array<string>": _array,
-}
-
-
-def _convert(value: Any, col: Column) -> Any:
-    return _CONVERTERS[col.dtype](value)
-
-
-def _row(
-    table: str,
-    values: Dict[str, Any],
-    manifest_id: str,
-    source_map: Optional[Dict[str, str]] = None,
-) -> Row:
-    lookup = source_map or {}
-    out = {
-        col.name: _convert(values.get(lookup.get(col.name, col.name)), col)
-        for col in columns(table)
-    }
-    out["manifest_id"] = manifest_id
-    return out
-
-
-def _iter_tsv(
-    path: Path,
-    member: str,
-    table: str,
-    manifest_id: str,
-    source_map: Optional[Dict[str, str]] = None,
-    min_date: Optional[date] = None,
-) -> Iterator[Row]:
-    date_col = _DATE_COLUMNS.get(table)
-    with zipfile.ZipFile(path) as zf:
-        with zf.open(member) as raw:
-            text = io.TextIOWrapper(raw, encoding="utf-8", newline="")
-            reader = csv.DictReader(text, delimiter="\t")
-            if reader.fieldnames is None:
-                raise ValueError(f"{path.name}:{member} has no header")
-            reader.fieldnames = [
-                (name or "").strip().lstrip("﻿") for name in reader.fieldnames
-            ]
-            for values in reader:
-                row = _row(table, values, manifest_id, source_map)
-                if min_date is not None and date_col:
-                    row_date = row.get(date_col)
-                    if row_date is not None and row_date < min_date:
-                        continue
-                yield row
-
-
-def iter_zip_table(
-    path: Path,
-    table: str,
-    member: str,
-    manifest_id: str,
-    *,
-    min_date: Optional[date] = None,
-) -> Iterator[Row]:
-    """Stream one TSV table from a SEC ZIP (with header maps when needed)."""
-    source_map = _INSIDER_MAPS.get(table) or _F13_MAPS.get(table)
-    return _iter_tsv(path, member, table, manifest_id, source_map, min_date)
-
-
-def _iter_grouped(
-    path: Path,
-    manifest_id: str,
-    mapping: Dict[str, str],
-    column_maps: Optional[Dict[str, Dict[str, str]]] = None,
-    min_date: Optional[date] = None,
-    shard: Shard = None,
-) -> Iterator[Tuple[str, Row]]:
-    maps = column_maps or {}
-    for table, member in shard_items(mapping, shard):
-        for row in _iter_tsv(path, member, table, manifest_id,
-                             maps.get(table), min_date):
-            yield table, row
-
-
-def iter_fsds(path: Path, manifest_id: str, *, min_date: Optional[date] = None,
-              shard: Shard = None):
-    return _iter_grouped(path, manifest_id, _FSDS_TABLES, min_date=min_date,
-                         shard=shard)
-
-
-def iter_fsnds(path: Path, manifest_id: str, *, min_date: Optional[date] = None,
-               shard: Shard = None):
-    return _iter_grouped(path, manifest_id, _FSNDS_TABLES, min_date=min_date,
-                         shard=shard)
-
-
-def iter_insider(path: Path, manifest_id: str, *, min_date: Optional[date] = None,
-                 shard: Shard = None):
-    return _iter_grouped(path, manifest_id, _INSIDER_TABLES, _INSIDER_MAPS,
-                         min_date, shard)
-
-
-def iter_f13(path: Path, manifest_id: str, *, min_date: Optional[date] = None,
-             shard: Shard = None):
-    return _iter_grouped(path, manifest_id, _F13_TABLES, _F13_MAPS, min_date,
-                         shard)
-
-
-def _cik_from_name(name: str) -> Optional[int]:
-    digits = "".join(ch for ch in Path(name).stem if ch.isdigit())
-    return int(digits) if digits else None
-
-
-def iter_companyfacts(
+def parse_company_tickers(
     path: Path,
     manifest_id: str,
     *,
-    min_end_date: Optional[date] = None,
-    shard: Shard = None,
-) -> Iterator[Row]:
-    """Stream companyfacts JSON members into bronze.cf_fact rows.
+    as_of: Optional[date] = None,
+) -> List[Row]:
+    """Parse the SEC ``company_tickers_exchange.json`` index.
 
-    ``min_end_date`` applies the 6-year (or configurable) cutoff; ``shard``
-    selects a stable subset of members for the ``--shard I/N`` fan-out.
+    The file is ``{"fields": [...], "data": [[...], ...]}`` (not row-oriented),
+    so it is parsed on the driver: ~10k rows. Output rows match
+    ``schemas.REF_SCHEMAS["ref.company_ticker"]``.
     """
-    table = "bronze.cf_fact"
-    with zipfile.ZipFile(path) as zf:
-        for info in zf.infolist():
-            if not info.filename.lower().endswith(".json"):
-                continue
-            if not in_shard(info.filename, shard):
-                continue
-            try:
-                data = json.loads(zf.read(info))
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                continue
-            cik = _int(data.get("cik")) or _cik_from_name(info.filename)
-            if cik is None:
-                continue
-            facts = data.get("facts") or {}
-            if not isinstance(facts, dict):
-                continue
-            for taxonomy, tags in facts.items():
-                if not isinstance(tags, dict):
-                    continue
-                for tag, tag_data in tags.items():
-                    if not isinstance(tag_data, dict):
-                        continue
-                    units = tag_data.get("units") or {}
-                    if not isinstance(units, dict):
-                        continue
-                    for unit, entries in units.items():
-                        if not isinstance(entries, list):
-                            continue
-                        for entry in entries:
-                            if not isinstance(entry, dict):
-                                continue
-                            end = _date(entry.get("end"))
-                            value = _float(entry.get("val"))
-                            if end is None or value is None:
-                                continue
-                            if min_end_date is not None and end < min_end_date:
-                                continue
-                            yield _row(table, {
-                                "cik": cik,
-                                "taxonomy": taxonomy,
-                                "tag": tag,
-                                "unit": unit,
-                                "start_date": _date(entry.get("start")),
-                                "end_date": end,
-                                "val": value,
-                                "decimals": _int(entry.get("decimals")),
-                                "accn": entry.get("accn"),
-                                "fy": _int(entry.get("fy")),
-                                "fp": entry.get("fp"),
-                                "form": entry.get("form"),
-                                "filed": _date(entry.get("filed")),
-                                "frame": entry.get("frame"),
-                                "source_file": info.filename,
-                            }, manifest_id)
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    fields = [str(f).lower() for f in (payload.get("fields") or [])]
+    if "cik" not in fields or "ticker" not in fields:
+        return []
+    idx = {name: i for i, name in enumerate(fields)}
+    when = as_of or date.today()
 
+    def at(rec: List[Any], name: str) -> Any:
+        i = idx.get(name)
+        return rec[i] if i is not None and i < len(rec) else None
 
-def iter_submissions(
-    path: Path,
-    manifest_id: str,
-    *,
-    min_filing_date: Optional[date] = None,
-    shard: Shard = None,
-) -> Iterator[Tuple[str, Row]]:
-    """Stream submissions JSON members into submissions + filing rows.
-
-    ``min_filing_date`` trims the filings.recent parallel arrays to the
-    requested window (6 years by default in the pipeline); ``shard`` selects
-    a stable subset of members for the ``--shard I/N`` fan-out.
-    """
-    with zipfile.ZipFile(path) as zf:
-        for info in zf.infolist():
-            if not info.filename.lower().endswith(".json"):
-                continue
-            if not in_shard(info.filename, shard):
-                continue
-            try:
-                data = json.loads(zf.read(info))
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                continue
-            cik = _int(data.get("cik")) or _cik_from_name(info.filename)
-            if cik is None:
-                continue
-            filings = data.get("filings") or {}
-            recent = (filings.get("recent") or {}) if isinstance(filings, dict) else {}
-            keep = list(range(len(recent.get("accessionNumber") or [])))
-            dates = recent.get("filingDate") or []
-            if min_filing_date is not None and dates:
-                keep = [
-                    i for i, d in enumerate(dates)
-                    if _date(d) is None or _date(d) >= min_filing_date
-                ]
-            recent = {
-                key: ([values[i] for i in keep if i < len(values)]
-                      if isinstance(values, list) else values)
-                for key, values in recent.items()
-            }
-            if isinstance(filings, dict):
-                filings = {**filings, "recent": recent}
-
-            yield "bronze.submissions", _row("bronze.submissions", {
-                "cik": cik,
-                "name": data.get("name") or data.get("entityName"),
-                "sic": _int(data.get("sic")),
-                "fye": data.get("fiscalYearEnd") or data.get("fye"),
-                "tickers": data.get("tickers") or [],
-                "exchanges": data.get("exchanges") or [],
-                "filings_json": json.dumps(filings, separators=(",", ":")),
-            }, manifest_id)
-
-            accessions = recent.get("accessionNumber") or []
-            for i, accession in enumerate(accessions):
-                def at(key: str):
-                    values = recent.get(key) or []
-                    return values[i] if i < len(values) else None
-
-                yield "bronze.filing", _row("bronze.filing", {
-                    "cik": cik,
-                    "accession": accession,
-                    "form": at("form"),
-                    "filing_date": _date(at("filingDate")),
-                    "report_date": _date(at("reportDate")),
-                    "primary_document": at("primaryDocument"),
-                    "is_xbrl": _bool(at("isXBRL")),
-                }, manifest_id)
+    rows: List[Row] = []
+    for rec in payload.get("data") or []:
+        if not isinstance(rec, (list, tuple)):
+            continue
+        cik = _int(at(rec, "cik"))
+        ticker = str(at(rec, "ticker") or "").strip().upper()
+        if cik is None or not ticker:
+            continue
+        rows.append({
+            "cik": cik,
+            "ticker": ticker,
+            "exchange": at(rec, "exchange"),
+            "name": at(rec, "name"),
+            "as_of": when,
+            "source": "company_tickers_exchange",
+            "manifest_id": manifest_id,
+        })
+    return rows
 
 
 def resolve_bronze_table(table: str) -> Tuple[str, str]:
@@ -583,83 +275,6 @@ def resolve_bronze_table(table: str) -> Tuple[str, str]:
     if key not in BRONZE_SCHEMAS:
         raise KeyError(f"unknown bronze table: {table}")
     return delta_table, key
-
-
-def write_bronze(
-    spark,
-    table: str,
-    rows: Iterable[Row],
-    *,
-    mode: str = "append",
-    batch_size: int = 50_000,
-) -> int:
-    """Write rows to a Delta table with the explicit schema, in batches.
-
-    batch_size lowered from 250k to 50k (plan H5): bounds driver RAM per
-    createDataFrame batch. Output rows are identical; only commit granularity
-    changes.
-    """
-    delta_table, schema_key = resolve_bronze_table(table)
-    schema = to_spark_schema(schema_key)
-    batch: List[Row] = []
-    written = 0
-
-    def flush() -> None:
-        nonlocal batch, written
-        if not batch:
-            return
-        df = spark.createDataFrame(batch, schema=schema)
-        df.write.mode(mode).saveAsTable(delta_table)
-        written += len(batch)
-        batch = []
-
-    for row in rows:
-        batch.append(row)
-        if len(batch) >= batch_size:
-            flush()
-    flush()
-    return written
-
-
-def write_bronze_grouped(
-    spark,
-    table_rows: Iterable[Tuple[str, Row]],
-    *,
-    mode: str = "append",
-    batch_size: int = 50_000,
-) -> int:
-    """Single-pass writer for grouped (table, row) streams (plan 1.1 / H5).
-
-    Replaces parsing submissions.zip twice (once per output table). Buffers per
-    table and flushes at batch_size, so memory is bounded by
-    n_tables * batch_size rows. Per-table row order and content are identical to
-    calling write_bronze once per table over the same generator.
-    """
-    schemas: Dict[str, Any] = {}
-    delta_names: Dict[str, str] = {}
-    batches: Dict[str, List[Row]] = {}
-    written = 0
-
-    def flush(table: str) -> int:
-        batch = batches.get(table)
-        if not batch:
-            return 0
-        if table not in delta_names:
-            delta_names[table], key = resolve_bronze_table(table)
-            schemas[table] = to_spark_schema(key)
-        df = spark.createDataFrame(batch, schema=schemas[table])
-        df.write.mode(mode).saveAsTable(delta_names[table])
-        n = len(batch)
-        batches[table] = []
-        return n
-
-    for table, row in table_rows:
-        batches.setdefault(table, []).append(row)
-        if len(batches[table]) >= batch_size:
-            written += flush(table)
-    for table in list(batches):
-        written += flush(table)
-    return written
 
 
 # ---------------------------------------------------------------------------

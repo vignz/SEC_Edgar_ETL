@@ -6,15 +6,28 @@ MotherDuck in production (``connect_motherduck``).
 
 from __future__ import annotations
 
+import glob
 import os
-from datetime import date, datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from datetime import datetime, timezone
+from typing import Optional, Sequence
 
 DOC_COLUMNS = (
     "ticker", "schema_version", "cik", "as_of", "latest_filing_date",
     "built_at", "content_hash", "builder_version", "peer_set_version",
     "config_version", "envelope", "sec_financials", "ratios", "insider",
     "institutional", "alerts",
+)
+COMPANY_COLUMNS = (
+    "ticker", "cik", "share_class", "name", "sic", "exchange",
+    "fiscal_year_end", "is_active",
+)
+METRICS_COLUMNS = (
+    "ticker", "cik", "fy_label", "period_end", "revenue", "gross_profit",
+    "operating_income", "net_income", "free_cash_flow", "gross_margin",
+    "roe", "net_debt", "altman_z_score",
+)
+PEER_BASELINE_COLUMNS = (
+    "sic_group", "metric", "as_of", "n", "p10", "p25", "p50", "p75", "p90",
 )
 
 _SERVING_DDL = (
@@ -56,15 +69,55 @@ _SERVING_DDL = (
 )
 
 
+def _md_database_name(database: str) -> str:
+    return database[3:].strip()
+
+
+def _is_missing_motherduck_database(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return ("no database/share named" in msg
+            or ("database" in msg and "not found" in msg))
+
+
+def _create_motherduck_database(name: str, token: str) -> None:
+    """Create an empty MotherDuck database using the account connection."""
+    import duckdb
+
+    quoted = '"' + name.replace('"', '""') + '"'
+    admin = duckdb.connect("md:", config={"motherduck_token": token})
+    try:
+        admin.execute(f"CREATE DATABASE IF NOT EXISTS {quoted}")
+    finally:
+        admin.close()
+
+
 def connect_motherduck(database: str = "sec_serving", token: Optional[str] = None):
-    """Connect to MotherDuck (``md:sec_serving``) or a local DuckDB file."""
+    """Connect to MotherDuck (``md:sec_serving``) or a local DuckDB file.
+
+    If the named MotherDuck database does not exist yet, create it with the
+    same token and reconnect. Tables are created by ``ensure_serving_tables``.
+    """
     import duckdb  # lazy: non-publish stages do not need duckdb
 
     token = token or os.getenv("motherduck_token")
     if database.startswith("md:"):
         if not token:
             raise RuntimeError("motherduck_token is required for md: connections")
-        return duckdb.connect(database, config={"motherduck_token": token})
+        name = _md_database_name(database)
+        if not name:
+            return duckdb.connect(database, config={"motherduck_token": token})
+        try:
+            return duckdb.connect(database, config={"motherduck_token": token})
+        except Exception as exc:
+            if not _is_missing_motherduck_database(exc):
+                raise
+            try:
+                _create_motherduck_database(name, token)
+            except Exception as create_exc:
+                raise RuntimeError(
+                    f"MotherDuck database '{name}' is missing and could not be "
+                    f"created with this token: {create_exc}") from exc
+            return duckdb.connect(database, config={"motherduck_token": token})
     return duckdb.connect(database)
 
 
@@ -73,107 +126,163 @@ def ensure_serving_tables(con) -> None:
         con.execute(sql)
 
 
-def _as_date(value: Any) -> Optional[date]:
-    if value is None or isinstance(value, date) and not isinstance(value, datetime):
-        return value
-    if isinstance(value, datetime):
-        return value.date()
-    try:
-        return date.fromisoformat(str(value)[:10])
-    except ValueError:
+def _sql_string(value: str) -> str:
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _parquet_source(pattern: str) -> Optional[str]:
+    """SQL source for a Parquet directory, or None when it has no files."""
+    files = sorted(glob.glob(pattern, recursive=True))
+    if not files:
         return None
+    return "read_parquet([" + ",".join(_sql_string(f) for f in files) + "])"
 
 
-def _normalize_row(row: Dict[str, Any]) -> Tuple[Any, ...]:
-    values = [row.get(c) for c in DOC_COLUMNS]
-    values[3] = _as_date(row.get("as_of"))
-    values[4] = _as_date(row.get("latest_filing_date"))
-    return tuple(values)
-
-
-def changed_docs(con, rows: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    existing = {
-        (r[0], r[1]): r[2]
-        for r in con.execute(
-            "SELECT ticker, schema_version, content_hash FROM fundamentals_doc"
-        ).fetchall()
-    }
-    return [
-        r for r in rows
-        if existing.get((r.get("ticker"), r.get("schema_version"))) != r.get("content_hash")
-    ]
-
-
-def publish_docs(
+def publish_docs_parquet(
     con,
-    rows: Iterable[Dict[str, Any]],
+    pattern: str,
     *,
     full_rebuild: bool = False,
-    batch_size: int = 500,
     run_id: str = "manual",
     manifest_id: Optional[str] = None,
 ) -> int:
-    """Stage changed documents and atomically swap them into serving.
+    """Bulk-publish fundamentals_doc from Spark-written Parquet files.
 
-    A failure before COMMIT leaves the existing fundamentals_doc intact.
+    One set-based statement stages the changed documents (or all rows on a
+    full rebuild); the staging-table swap is identical to ``publish_docs``.
     """
     ensure_serving_tables(con)
-    rows = list(rows)
-    changed = rows if full_rebuild else changed_docs(con, rows)
-    if not changed:
+    source = _parquet_source(pattern)
+    if source is None:
         return 0
 
-    con.execute(
-        "CREATE OR REPLACE TABLE fundamentals_doc_staging AS "
-        "SELECT * FROM fundamentals_doc WHERE 1 = 0"
-    )
-    placeholders = ",".join("?" for _ in DOC_COLUMNS)
+    staging = "fundamentals_doc_staging"
     cols = ",".join(DOC_COLUMNS)
-    for i in range(0, len(changed), batch_size):
-        batch = changed[i:i + batch_size]
-        con.executemany(
-            f"INSERT INTO fundamentals_doc_staging ({cols}) VALUES ({placeholders})",
-            [_normalize_row(r) for r in batch],
-        )
-
-    staged = con.execute("SELECT COUNT(*) FROM fundamentals_doc_staging").fetchone()[0]
-    if staged != len(changed):
-        raise RuntimeError(f"staging count {staged} != changed {len(changed)}")
-
-    keys = [(r.get("ticker"), r.get("schema_version")) for r in changed]
-    deleted = con.execute("SELECT COUNT(*) FROM fundamentals_doc").fetchone()[0] if full_rebuild else len(keys)
+    required = ("d.ticker IS NOT NULL AND trim(d.ticker) <> '' AND "
+                + " AND ".join(
+                    f"d.{c} IS NOT NULL"
+                    for c in ("schema_version", "as_of", "built_at",
+                              "content_hash", "builder_version",
+                              "peer_set_version", "config_version")))
+    if full_rebuild:
+        con.execute(
+            f"CREATE OR REPLACE TABLE {staging} AS "
+            f"SELECT d.* FROM {source} d WHERE {required}")
+    else:
+        con.execute(
+            f"CREATE OR REPLACE TABLE {staging} AS "
+            f"SELECT d.* FROM {source} d "
+            f"LEFT JOIN fundamentals_doc e "
+            f"ON e.ticker IS NOT DISTINCT FROM d.ticker "
+            f"AND e.schema_version IS NOT DISTINCT FROM d.schema_version "
+            f"WHERE {required} AND (e.ticker IS NULL "
+            f"OR e.content_hash IS DISTINCT FROM d.content_hash)")
     try:
-        con.execute("BEGIN")
-        if full_rebuild:
-            con.execute("DELETE FROM fundamentals_doc")
-        else:
-            con.executemany(
-                "DELETE FROM fundamentals_doc WHERE ticker = ? AND schema_version = ?",
-                keys,
-            )
-        con.execute(f"INSERT INTO fundamentals_doc ({cols}) SELECT {cols} FROM fundamentals_doc_staging")
-        con.execute("COMMIT")
-    except Exception:
-        con.execute("ROLLBACK")
-        raise
+        changed = con.execute(f"SELECT COUNT(*) FROM {staging}").fetchone()[0]
+        if changed == 0:
+            return 0
 
-    now = datetime.now(timezone.utc)
-    con.executemany(
-        "INSERT OR REPLACE INTO publish_state "
-        "(ticker, schema_version, content_hash, published_at, manifest_id) "
-        "VALUES (?, ?, ?, ?, ?)",
-        [(r.get("ticker"), r.get("schema_version"), r.get("content_hash"), now, manifest_id)
-         for r in changed],
-    )
+        deleted = (con.execute(
+            "SELECT COUNT(*) FROM fundamentals_doc").fetchone()[0]
+            if full_rebuild else changed)
+        try:
+            con.execute("BEGIN")
+            if full_rebuild:
+                con.execute("DELETE FROM fundamentals_doc")
+            else:
+                con.execute(
+                    "DELETE FROM fundamentals_doc WHERE EXISTS ("
+                    f"SELECT 1 FROM {staging} s "
+                    "WHERE fundamentals_doc.ticker IS NOT DISTINCT FROM s.ticker "
+                    "AND fundamentals_doc.schema_version "
+                    "IS NOT DISTINCT FROM s.schema_version)")
+            con.execute(
+                f"INSERT INTO fundamentals_doc ({cols}) "
+                f"SELECT {cols} FROM {staging}")
+            con.execute("COMMIT")
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+
+        now = datetime.now(timezone.utc)
+        con.execute(
+            "INSERT OR REPLACE INTO publish_state "
+            "(ticker, schema_version, content_hash, published_at, manifest_id) "
+            f"SELECT ticker, schema_version, content_hash, ?, ? FROM {staging}",
+            [now, manifest_id],
+        )
+        con.execute(
+            "INSERT INTO publish_log "
+            "(run_id, table_name, rows_upserted, rows_deleted, content_hash, "
+            "published_at, manifest_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [run_id, "fundamentals_doc", changed, deleted, None, now,
+             manifest_id],
+        )
+        return changed
+    finally:
+        con.execute(f"DROP TABLE IF EXISTS {staging}")
+
+
+def _publish_table_parquet(
+    con,
+    table: str,
+    pattern: str,
+    columns: Sequence[str],
+    *,
+    key_cols: Sequence[str],
+    full_rebuild: bool = False,
+    always_full: bool = False,
+    run_id: str = "manual",
+    manifest_id: Optional[str] = None,
+) -> int:
+    """Bulk-load one serving table from Spark-written Parquet files."""
+    ensure_serving_tables(con)
+    source = _parquet_source(pattern)
+    if source is None:
+        return 0
+
+    staging = f"{table}_staging"
+    cols = ",".join(columns)
     con.execute(
-        "INSERT INTO publish_log "
-        "(run_id, table_name, rows_upserted, rows_deleted, content_hash, published_at, manifest_id) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?)",
-        [run_id, "fundamentals_doc", len(changed), deleted, None, now, manifest_id],
-    )
-    con.execute("DROP TABLE IF EXISTS fundamentals_doc_staging")
-    return len(changed)
+        f"CREATE OR REPLACE TABLE {staging} AS "
+        f"SELECT {cols} FROM {source}")
+    try:
+        count = con.execute(f"SELECT COUNT(*) FROM {staging}").fetchone()[0]
+        if count == 0:
+            return 0
+
+        match = " AND ".join(
+            f"{table}.{k} IS NOT DISTINCT FROM s.{k}" for k in key_cols)
+        deleted = 0
+        try:
+            con.execute("BEGIN")
+            if full_rebuild or always_full:
+                deleted = con.execute(
+                    f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                con.execute(f"DELETE FROM {table}")
+            elif key_cols:
+                deleted = con.execute(
+                    f"SELECT COUNT(*) FROM {table} WHERE EXISTS "
+                    f"(SELECT 1 FROM {staging} s WHERE {match})").fetchone()[0]
+                con.execute(
+                    f"DELETE FROM {table} WHERE EXISTS "
+                    f"(SELECT 1 FROM {staging} s WHERE {match})")
+            con.execute(
+                f"INSERT INTO {table} ({cols}) SELECT {cols} FROM {staging}")
+            con.execute("COMMIT")
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+
+        now = datetime.now(timezone.utc)
+        con.execute(
+            "INSERT INTO publish_log "
+            "(run_id, table_name, rows_upserted, rows_deleted, content_hash, "
+            "published_at, manifest_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [run_id, table, count, deleted, None, now, manifest_id],
+        )
+        return count
+    finally:
+        con.execute(f"DROP TABLE IF EXISTS {staging}")
 
 
-def full_rebuild(con, rows: Iterable[Dict[str, Any]], **kwargs) -> int:
-    return publish_docs(con, rows, full_rebuild=True, **kwargs)

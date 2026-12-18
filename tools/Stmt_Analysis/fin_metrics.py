@@ -2640,7 +2640,9 @@ def derive_sector_metrics(pm: PeriodMetrics,
         ebit = pm.v("ebit")
         se_ = pm.v("stockholders_equity")
         tl = pm.v("total_liabilities")
-        if None not in (ca, cl, re, ebit, se_, tl):
+        # tl == 0 (e.g. a shell/SPAC balance sheet) makes Z'' undefined;
+        # skip it instead of raising ZeroDivisionError for the whole CIK.
+        if None not in (ca, cl, re, ebit, se_, tl) and tl != 0:
             z = (6.56 * ((ca - cl) / ta) + 3.26 * (re / ta)
                  + 6.72 * (ebit / ta) + 1.05 * (se_ / tl))
             pm.derived("altman_z_score", z, Unit.RATIO,

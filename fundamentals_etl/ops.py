@@ -209,6 +209,50 @@ class StageResult:
     error: Optional[str] = None
 
 
+def failure_counter(spark=None, name: str = "failures"):
+    """Best-effort per-entity failure accumulator for Arrow UDFs.
+
+    Spark Connect sessions may not expose ``sparkContext``; return ``None``
+    then so the stage still runs (individual failures remain logged by the
+    UDF). Accumulator counts are advisory under task retries.
+    """
+    if spark is None:
+        return None
+    try:
+        # PySpark signature: accumulator(value, accum_param=None); there is
+        # no name argument (the label below is informational).
+        return spark.sparkContext.accumulator(0)
+    except Exception:
+        return None
+
+
+def counter_add(accumulator, n: int = 1) -> None:
+    """Best-effort accumulator update; never fails the calling UDF."""
+    try:
+        if accumulator is not None:
+            accumulator.add(n)
+    except Exception:
+        pass
+
+
+def counter_value(accumulator) -> int:
+    """Read an accumulator, returning 0 if it is absent/unreadable."""
+    try:
+        return int(accumulator.value) if accumulator is not None else 0
+    except Exception:
+        return 0
+
+
+def failure_threshold(failed, total, *, floor: int = 10,
+                      ratio: float = 0.05) -> bool:
+    """True when per-entity failures are high enough to fail the stage."""
+    try:
+        failed, total = int(failed), int(total)
+    except (TypeError, ValueError):
+        return False
+    return failed > 0 and total > 0 and failed > max(floor, int(total * ratio))
+
+
 @contextmanager
 def stage(
     *,

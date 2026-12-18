@@ -20,6 +20,7 @@ def test_required_tables_exist():
         "ref.sector_profile",
         "ref.peer_map",
         "ref.cusip_map",
+        "ref.company_ticker",
         "bronze.cf_fact",
         "bronze.submissions",
         "bronze.fsds_num",

@@ -1,16 +1,20 @@
 <#
 .SYNOPSIS
-    Build -> verify -> upload wheel -> validate -> deploy -> summary for the
+    Build -> verify -> stage wheel -> validate -> deploy -> summary for the
     SEC EDGAR ETL Databricks bundle.
 
-    Automates the manual flow AND adds the wheel upload that `bundle deploy`
-    does NOT do (the missing step that caused ERROR_NO_SUCH_FILE_OR_DIRECTORY).
-    Fails fast at every gate: a stale wheel, invalid auth, or failed validate
-    aborts before deploy.
+    Serverless environment installs read the project wheel from workspace
+    files (${workspace.file_path}/wheels/), not from a Unity Catalog volume:
+    the library installer fails with ERROR_NO_SUCH_FILE_OR_DIRECTORY on
+    /Volumes paths. This script builds the wheel and stages it under wheels/
+    so `bundle deploy` syncs it with the rest of the bundle.
+
+    Fails fast at every gate: a stale wheel, a version/filename mismatch,
+    invalid auth, or failed validate aborts before deploy.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts/deploy.ps1
-    powershell -ExecutionPolicy Bypass -File scripts/deploy.ps1 -SkipDeploy   # build/verify/upload/validate only
+    powershell -ExecutionPolicy Bypass -File scripts/deploy.ps1 -SkipDeploy   # build/verify/stage/validate only
     powershell -ExecutionPolicy Bypass -File scripts/deploy.ps1 -Profile dev -Target dev
 #>
 [CmdletBinding()]
@@ -18,7 +22,8 @@ param(
     [string]$Profile = "dev",
     [string]$Target = "dev",
     [string]$Dbx = "C:\Users\Vignesh\AppData\Local\Microsoft\WinGet\Links\databricks.exe",
-    [switch]$SkipUpload,
+    [switch]$SkipStage,
+    [switch]$SkipUpload,   # legacy alias for -SkipStage
     [switch]$SkipDeploy
 )
 
@@ -57,26 +62,28 @@ Step "Confirm profile '$Profile' is VALID (current-user me)"
 CheckExit "auth check (profile '$Profile' invalid or not logged in)"
 Write-Host "profile '$Profile' authenticated OK"
 
-# 4. UPLOAD the wheel to the Volume path the job depends on ------------------
-#    bundle deploy syncs code but does NOT upload the wheel; serverless install
-#    fails without it. Remote path is read from databricks.yml (etl_wheel) so it
-#    always matches the job dependency.
-if (-not $SkipUpload) {
-    Step "Upload wheel to Volume"
+# 4. STAGE the wheel for bundle sync -----------------------------------------
+#    `bundle deploy` syncs the working tree to ${workspace.file_path}; the job
+#    environment installs the wheel from wheels/ there. Do NOT point the
+#    dependency at /Volumes: the serverless library installer cannot read it.
+if (-not ($SkipStage -or $SkipUpload)) {
+    Step "Stage wheel for bundle sync (wheels/)"
     $yml = Get-Content databricks.yml -Raw
-    $m = [regex]::Match($yml, '(?m)^\s*default:\s*(/Volumes/[^\s]+\.whl)')
-    if ($m.Success) { $remote = $m.Groups[1].Value }
-    else { $remote = "/Volumes/sec/bronze/raw/wheels/$($whl.Name)" }
-    $remoteDir = $remote.Substring(0, $remote.LastIndexOf('/'))
-    Write-Host "remote target: $remote"
-    & $Dbx fs mkdirs $remoteDir --profile $Profile
-    CheckExit "fs mkdirs"
-    & $Dbx fs cp $whl.FullName $remote --overwrite --profile $Profile
-    CheckExit "fs cp (wheel upload)"
-    & $Dbx fs ls $remoteDir --profile $Profile
-    CheckExit "fs ls (verify upload)"
+    $m = [regex]::Match($yml, '(?m)^\s*default:\s*(\S+\.whl)\s*$')
+    if (-not $m.Success) {
+        throw "etl_wheel default (wheel filename) not found in databricks.yml"
+    }
+    $configured = $m.Groups[1].Value
+    if ($configured -ne $whl.Name) {
+        throw "databricks.yml etl_wheel default '$configured' != built wheel '$($whl.Name)'; bump the version and filename together."
+    }
+    $whlDir = Join-Path $Repo "wheels"
+    if (Test-Path $whlDir) { Remove-Item -Recurse -Force $whlDir }
+    New-Item -ItemType Directory -Path $whlDir | Out-Null
+    Copy-Item $whl.FullName (Join-Path $whlDir $whl.Name)
+    Get-ChildItem $whlDir | Format-Table Name, Length
 } else {
-    Write-Host "`n-SkipUpload: wheel not uploaded (job install will fail if it is missing)." -ForegroundColor Yellow
+    Write-Host "`n-SkipStage: wheel not staged; the job install fails if wheels/ is stale or missing." -ForegroundColor Yellow
 }
 
 # 5. VALIDATE (no workspace changes) -----------------------------------------
@@ -93,9 +100,9 @@ if (-not $SkipDeploy) {
     Step "bundle summary -t $Target --profile $Profile"
     & $Dbx bundle summary -t $Target --profile $Profile
     CheckExit "bundle summary"
-    Write-Host "`nDEPLOYED. Re-run the job; the wheel is fresh and in place." -ForegroundColor Green
+    Write-Host "`nDEPLOYED. Re-run the job; the wheel is fresh and synced to workspace files." -ForegroundColor Green
 } else {
-    Write-Host "`n-SkipDeploy: build/verify/upload/validate done; deploy skipped." -ForegroundColor Yellow
+    Write-Host "`n-SkipDeploy: build/verify/stage/validate done; deploy skipped." -ForegroundColor Yellow
 }
 
 Write-Host "`nDONE." -ForegroundColor Green

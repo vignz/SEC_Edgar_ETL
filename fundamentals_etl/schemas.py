@@ -34,7 +34,8 @@ BRONZE_SCHEMAS: Dict[str, Tuple[Column, ...]] = {
     ),
     "bronze.submissions": _cols(
         "cik:bigint,name:string,sic:int,fye:string,tickers:array<string>,"
-        "exchanges:array<string>,filings_json:string,manifest_id:string"
+        "exchanges:array<string>,filings_json:string,sic_description:string,"
+        "manifest_id:string"
     ),
     "bronze.filing": _cols(
         "cik:bigint,accession:string,form:string,filing_date:date,"
@@ -161,7 +162,8 @@ SILVER_SCHEMAS: Dict[str, Tuple[Column, ...]] = {
         "cik:bigint,ticker:string,share_class:string,name:string,sic:int,exchange:string,"
         "fiscal_year_end:string,reporting_currency:string,is_foreign_private_issuer:boolean,"
         "cover_shares:bigint,cover_shares_source:string,adr_ratio:string,is_active:boolean,"
-        "valid_from:date,valid_to:date"
+        "valid_from:date,valid_to:date,sic_description:string,industry:string,"
+        "public_float:double,description:string,website:string"
     ),
     "silver.fact_history": _cols(
         "cik:bigint,taxonomy:string,tag:string,unit:string,start_date:date,end_date:date,"
@@ -243,8 +245,21 @@ GOLD_SCHEMAS: Dict[str, Tuple[Column, ...]] = {
     ),
 }
 
+REF_SCHEMAS: Dict[str, Tuple[Column, ...]] = {
+    # Weekly SEC ticker <-> CIK <-> exchange index (SPEC 3.6).
+    "ref.company_ticker": _cols(
+        "cik:bigint,ticker:string,exchange:string,name:string,as_of:date,"
+        "source:string,manifest_id:string"
+    ),
+    # OpenFIGI CUSIP cache (ddl/02_ref.sql).
+    "ref.cusip_map": _cols(
+        "cusip:string,ticker:string,cik:bigint,name:string,exchange:string,"
+        "share_class:string,source:string,fetched_at:timestamp,confidence:double"
+    ),
+}
+
 ALL_SCHEMAS: Dict[str, Tuple[Column, ...]] = {
-    **BRONZE_SCHEMAS, **SILVER_SCHEMAS, **GOLD_SCHEMAS,
+    **BRONZE_SCHEMAS, **REF_SCHEMAS, **SILVER_SCHEMAS, **GOLD_SCHEMAS,
 }
 
 
